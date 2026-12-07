@@ -63,6 +63,6 @@
     "typescript": "^5.9.3",
     "vitepress": "^1.6.4",
     "vitepress-plugin-mermaid": "^2.0.17",
-    "vitest": "^3.2.4"
+    "vitest": "^5.1.2"
   }
 }

@@ -97,26 +97,3 @@ export function createBuiltinGoalReader(ctx: Partial<RpcCapableContext>): Builti
     },
   }
 }
-
-export interface ExperimentalIdleResult {
-  skipped: boolean
-  reason: "background-running" | "builtin-goal-active" | "idle"
-}
-
-/**
- * 原生 `experimental.idle` 钩子处理（OpenCode v2.3+）：
- * - 后台仍有 subagent / shell / codemode / image 运行时跳过，等宿主唤醒下一轮
- * - 内置 `/goal` 激活时由内置循环接管续接，本插件不双发消息
- */
-export async function handleExperimentalIdle(
-  reader: Pick<BuiltinGoalReader, "isGoalActive">,
-  event: { sessionID: string; background: ReadonlyArray<unknown> },
-): Promise<ExperimentalIdleResult> {
-  if (event.background.length > 0) {
-    return { skipped: true, reason: "background-running" }
-  }
-  if (await reader.isGoalActive(event.sessionID)) {
-    return { skipped: true, reason: "builtin-goal-active" }
-  }
-  return { skipped: false, reason: "idle" }
-}

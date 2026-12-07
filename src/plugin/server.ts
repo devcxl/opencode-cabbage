@@ -1,15 +1,12 @@
 import type { Plugin } from "@opencode/plugin"
 import path from "node:path"
-import { readFileSync } from "node:fs"
 
-import { initPrompts } from "./prompts.js"
-import { initBootstrap, getBootstrapContent } from "./bootstrap.js"
+import { loadBootstrap } from "./prompts.js"
 import { loadCommands } from "./commands.js"
-import { setupSkillsDir, loadSkillEntries } from "./skills.js"
+import { loadSkillEntries } from "./skills.js"
 import { buildAgentPayloads } from "./agents.js"
 import { createAgentShellEnv } from "./shell.js"
-import { buildCabbageTool, CABBAGE_ALLOWED_AGENTS } from "./cabbage-tool.js"
-import { createBuiltinGoalReader, handleExperimentalIdle } from "./builtin-goal.js"
+import { createBuiltinGoalReader } from "./builtin-goal.js"
 import { getContextBlock, CONTEXT_MARKER } from "../kernel/context.js"
 import type { ContextBlock } from "../kernel/context.js"
 import { readProjectProfile } from "../kernel/profile.js"
@@ -18,16 +15,6 @@ type Context = Plugin.Context
 
 /** bootstrap 注入标记（重复注入检测用） */
 const BOOTSTRAP_MARKER = "EXTREMELY_IMPORTANT"
-
-/** 从插件包根读取版本号（skills 安装目录按版本隔离） */
-function readPluginVersion(packageRoot: string): string {
-  try {
-    const pkg = JSON.parse(readFileSync(path.join(packageRoot, "package.json"), "utf8")) as { version?: string }
-    return typeof pkg.version === "string" && pkg.version !== "" ? pkg.version : "0.0.0"
-  } catch {
-    return "0.0.0"
-  }
-}
 
 export interface FirstUserInjectionInput {
   hasGoal: boolean
@@ -44,7 +31,7 @@ export interface FirstUserInjectionInput {
  */
 export function buildFirstUserInjection(input: FirstUserInjectionInput): string | null {
   const parts: string[] = []
-  if (input.hasGoal) parts.push(input.bootstrap)
+  if (input.hasGoal && input.bootstrap) parts.push(input.bootstrap)
   if (input.contextBlock && (input.hasGoal || input.isSubAgent)) {
     parts.push(input.contextBlock.block)
   }
@@ -52,27 +39,27 @@ export function buildFirstUserInjection(input: FirstUserInjectionInput): string 
 }
 
 export async function setupCabbage(ctx: Context, packageRoot: string): Promise<() => void> {
-  const sourceSkillsDir = path.join(packageRoot, "assets", "skills")
+  const skillsDir = path.join(packageRoot, "assets", "skills")
   const commandsDir = path.join(packageRoot, "assets", "commands")
   const agentsDir = path.join(packageRoot, "assets", "agents")
   const projectDir = ctx.location.directory
 
-  const pluginVersion = readPluginVersion(packageRoot)
-  const skillsDir = await setupSkillsDir(sourceSkillsDir, pluginVersion)
-
-  // 预读磁盘内容：transform 回调是同步的，所有 IO 必须先完成
-  const skillEntries = await loadSkillEntries(skillsDir)
+  // 预读磁盘内容：transform 回调是同步的，所有 IO 必须先完成；全部收拢在闭包内避免多项目污染
+  const [skillEntries, profile, bootstrap] = await Promise.all([
+    loadSkillEntries(skillsDir),
+    readProjectProfile(projectDir),
+    loadBootstrap(packageRoot, projectDir),
+  ])
   const commands = loadCommands(commandsDir)
-  const profile = await readProjectProfile(projectDir)
-  const testCommand = profile.testCommand ?? ""
-  const agentPayloads = buildAgentPayloads(agentsDir, testCommand)
-
-  initPrompts(packageRoot, projectDir)
-  await initBootstrap()
+  const agentPayloads = buildAgentPayloads(
+    agentsDir,
+    profile.testCommand ?? "",
+    profile.regressionCommand ?? "",
+  )
 
   const goalReader = createBuiltinGoalReader(ctx)
 
-  // ── skills：注册为原生 skill（内容指向按版本隔离的安装目录，references 可解析） ──
+  // ── skills：直接从包内只读目录注册为原生 skill（references 按 path 解析） ──
   await ctx.skill.transform((editor) => {
     for (const skill of skillEntries) {
       editor.add({
@@ -105,28 +92,15 @@ export async function setupCabbage(ctx: Context, packageRoot: string): Promise<(
     }
   })
 
-  // ── agents：缺失则新增（保留用户已存在的同名 agent），并装配 cabbage 工具权限规则 ──
+  // ── agents：缺失则新增；用户已存在同名 agent 时保留并输出遮蔽告警 ──
   await ctx.agent.transform((editor) => {
     for (const payload of agentPayloads) {
-      if (editor.get(payload.key)) continue
+      if (editor.get(payload.key)) {
+        console.warn(`[cabbage] agent "${payload.key}" already defined by user config; skipping built-in injection`)
+        continue
+      }
       editor.update(payload.key, (agent) => {
         Object.assign(agent, payload.fields)
-      })
-    }
-    const ids = new Set<string>([
-      ...editor.list().map((a) => String(a.id)),
-      ...agentPayloads.map((p) => p.key),
-    ])
-    for (const id of ids) {
-      editor.update(id, (agent) => {
-        const permissions = Array.isArray(agent.permissions) ? agent.permissions : []
-        if (permissions.some((rule) => rule?.action === "cabbage")) return
-        permissions.push({
-          action: "cabbage",
-          resource: "*",
-          effect: CABBAGE_ALLOWED_AGENTS.has(id) ? "allow" : "deny",
-        })
-        agent.permissions = permissions
       })
     }
   })
@@ -145,11 +119,6 @@ export async function setupCabbage(ctx: Context, packageRoot: string): Promise<(
   } catch (err) {
     console.warn("[cabbage] agent registration verification failed:", (err as Error | null)?.message ?? err)
   }
-
-  // ── 纯 TS cabbage 变更记录引擎工具 ──
-  await ctx.tool.transform((editor) => {
-    editor.add(buildCabbageTool(projectDir) as never)
-  })
 
   // ── shell 环境：非交互 git、禁用凭据提示 ──
   await ctx.shell.hook("create.before", (event) => {
@@ -174,18 +143,13 @@ export async function setupCabbage(ctx: Context, packageRoot: string): Promise<(
       hasGoal: isGoalOrOrchestrator && !isSubAgent,
       isSubAgent,
       contextBlock,
-      bootstrap: getBootstrapContent(),
+      bootstrap,
     })
     if (!injection) return
     const alreadyInjected = event.system.some((part) =>
       typeof part.text === "string" && (part.text.includes(BOOTSTRAP_MARKER) || part.text.includes(CONTEXT_MARKER)))
     if (alreadyInjected) return
     event.system.push({ type: "text", text: injection })
-  })
-
-  // ── 原生 experimental.idle 钩子：感知后台任务与内置 `/goal` 状态 ──
-  await ctx.session.hook("experimental.idle", async (event) => {
-    await handleExperimentalIdle(goalReader, event)
   })
 
   // ── 订阅内置 opencode.goal 状态变更事件，实时更新缓存 ──

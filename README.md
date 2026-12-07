@@ -1,10 +1,10 @@
 <div align="center">
   <h1>@devcxl/opencode-cabbage</h1>
-  <p>A full-lifecycle development plugin for OpenCode v2.3+ — fusing OpenSpec living specs with Matt Pocock's engineering workflows, powered by OpenCode's native <code>/goal</code> loop and a zero-dependency TypeScript change engine.</p>
+  <p>A lean full-lifecycle development plugin for OpenCode v2.3+ — 4 core agents, 8 flow skills, 7 <code>/flow-*</code> commands, GitHub Issues single task ledger, living specs (<code>docs/specs/</code>), and native <code>/goal</code> integration.</p>
   <p>
     <a href="https://github.com/devcxl/opencode-cabbage/actions/workflows/ci.yml"><img src="https://github.com/devcxl/opencode-cabbage/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-    <a href="https://github.com/devcxl/opencode-cabbage/actions/workflows/release-draft.yml"><img src="https://github.com/devcxl/opencode-cabbage/actions/workflows/release-draft.yml/badge.svg" alt="Release"></a>
-    <a href="https://github.com/devcxl/opencode-cabbage/actions/workflows/release-publish.yml"><img src="https://github.com/devcxl/opencode-cabbage/actions/workflows/release-publish.yml/badge.svg" alt="Publish to npm"></a>
+    <a href="https://github.com/devcxl/opencode-cabbage/actions/workflows/release-draft.yml"><img src="https://github.com/devcxl/opencode-cabbage/actions/workflows/release-draft.yml/badge.svg?branch=main" alt="Release"></a>
+    <a href="https://github.com/devcxl/opencode-cabbage/actions/workflows/release-publish.yml"><img src="https://github.com/devcxl/opencode-cabbage/actions/workflows/release-publish.yml/badge.svg?branch=main" alt="Publish to npm"></a>
     <a href="https://www.npmjs.com/package/@devcxl/opencode-cabbage"><img src="https://img.shields.io/npm/v/@devcxl/opencode-cabbage" alt="npm version"></a>
     <a href="https://www.npmjs.com/package/@devcxl/opencode-cabbage"><img src="https://img.shields.io/npm/dm/@devcxl/opencode-cabbage" alt="npm downloads"></a>
     <a href="https://devcxl.github.io/opencode-cabbage"><img src="https://github.com/devcxl/opencode-cabbage/actions/workflows/pages.yml/badge.svg?branch=main" alt="GitHub Pages"></a>
@@ -14,9 +14,11 @@
 
 ---
 
-## OpenCode Compatibility
+## Requirements
 
-**Requires OpenCode v2 (tested on OpenCode v2.3.0 with `@opencode/plugin@^2.3.2`).** Built on the OpenCode v2 `Plugin.define` API, native `opencode.goal` RPC integration, `experimental.idle` background-work awareness, and domain transforms. OpenCode v1 users should stay on the `1.x` release line.
+- **OpenCode v2.3+** (tested with `@opencode/plugin@^2.3.2`; OpenCode v1 users should stay on `1.x`)
+- **Node.js >= 24**
+- **`gh` CLI** authenticated with GitHub
 
 ## Installation
 
@@ -24,44 +26,33 @@
 opencode plugin add @devcxl/opencode-cabbage
 ```
 
-This installs the plugin and registers it in the global OpenCode configuration (`plugins: ["@devcxl/opencode-cabbage"]`). Restart OpenCode or run `opencode reload` to activate.
+Restart OpenCode or run `opencode reload`. The plugin injects **7 `/flow-*` slash commands**, **8 flow skills** (loaded directly from the read-only package directory), and **4 core agents** with zero custom runtime tools:
 
-Once started, the plugin injects 7 `/flow-*` slash commands (prefixed to avoid colliding with OpenCode v2.3 built-in `/review`, `/goal`, `/init`), 12 flow skills, 6 agents, and the pure-TypeScript `cabbage` change-record tool.
+- **Native `/goal` integration**: Autonomous multi-round execution uses OpenCode's built-in `/goal` (`/goal pause|resume|clear`). Cabbage reads `opencode.goal` RPC state to inject workflow bootstrap and root `CONTEXT.md` without running a competing loop.
+- **Native `/review` preserved**: Quick local diff reviews stay on OpenCode's built-in `/review`; dual-axis PR review, independent Flow verification, and merge live at `/flow-review`.
+- **Single task ledger**: Feature flows track progress exclusively in GitHub Parent/Sub Issues—no local task Markdown, `DAG.md`, or `.cabbage/` change records.
 
-- **Native `/goal` integration**: Continuous autonomous execution uses OpenCode's built-in `/goal` (`/goal pause|resume|clear`). Cabbage reads `opencode.goal` RPC state and `experimental.idle` to inject workflow context without running a competing loop.
-- **Native `/review` preserved**: OpenCode's built-in `/review` remains available for quick local diff reviews; Cabbage's dual-axis workflow review and PR merge live at `/flow-review`.
+## Commands & Skills
 
-## Built-in Change Records (Pure TS Cabbage Engine)
+| Command | Skill | Purpose |
+|---------|-------|---------|
+| `/flow-setup` | `flow-setup` | Probe environment and confirm root `AGENTS.md` Project Profile |
+| `/flow-requirements` | `flow-requirements` | Fog-of-war grilling → PRD (`docs/prd/`) + GitHub Parent Issue |
+| `/flow-design` | `flow-design` | Living spec (`docs/specs/`) + `Testing Decisions` + ADR + semantic sync |
+| `/flow-tasks` | `flow-tasks` | Tracer-bullet vertical slices → GitHub Sub Issues |
+| `/flow-code` | `flow-code` | Worktree coding + unified behavior TDD (`RED→GREEN`) → PR |
+| `/flow-review` | `flow-review` | Dual-axis PR review + independent Flow acceptance verification + merge |
+| `/flow-release` | `flow-release` | ⚠️ Manual only: version bump → Release PR → tag → GitHub Actions |
+| *(on-demand)* | `flow-research` | Source-tiered fact-checking & counter-evidence → `docs/dev/research/` |
 
-The plugin ships an in-process TypeScript change-record engine (`src/cabbage/`) with **zero Python dependency**, exposed through the `cabbage` tool and `flow-change` skill:
+## Core Agents (4)
 
-- **Fast-track vs tracked changes**: Small single-task fixes, refactors, and doc edits take the fast track without ceremony. Cross-module or high-risk changes (`api`, `database`, `security`, `deployment`) use `.cabbage/changes/<id>/` with stage verification, merge gates, and OpenSpec semantic sync to `docs/specs/`.
-- **Single task ledger**: Feature flows track tasks exclusively in GitHub Parent/Sub Issues—no duplicate local task Markdown or `DAG.md` files.
-
-## Codex Installation (Compatibility Layer)
-
-This package also ships a Codex plugin compatibility layer (`codex-skills/` + `hooks/` + `.codex-plugin/`) so the flow skills and agent prompts work in Codex as well.
-
-```bash
-codex plugin marketplace add devcxl/opencode-cabbage
-codex plugin list --available
-codex plugin add opencode-cabbage@cabbage
-```
-
-- **Build artifact included**: the SessionStart hook (`dist/hooks/session-start.js`) ships inside the published npm package.
-- **Platform differences**: the Codex layer runs in pure-Prompt mode without OpenCode transforms or slash commands (`@agent-*` skill references).
-
-## Command Overview
-
-| Command | Stage | Output |
-|---------|-------|--------|
-| `/flow-setup` | Setup | `AGENTS.md` Project Profile, environment readiness |
-| `/flow-requirements` | Requirements | PRD → `docs/prd/` + GitHub Parent Issue |
-| `/flow-design` | Design | Living Spec + `Testing Decisions` + ADR → `docs/specs/` + `docs/adr/` |
-| `/flow-tasks` | Task decomposition | Tracer-bullet Task Plan → GitHub Sub Issues (single task ledger) |
-| `/flow-code` | Coding | Worktree + behavior TDD + PR |
-| `/flow-review` | Review | Dual-axis review (spec + convention) + PR merge |
-| `/flow-release` | ⚠️ Manual release | Version bump → Release PR → tag push → GitHub Actions release |
+| Agent | Mode | Permissions | Role |
+|-------|------|-------------|------|
+| `@dev-lifecycle` | `primary` | Full `bash` (orchestrator writes) | Scenario dispatch, stage gates, worktree/PR/CI/merge |
+| `@architect` | `subagent` | Read-only `git`; `edit: docs/**` | Living specs, ADR, Design Amendment, Task Plan, research |
+| `@developer` | `subagent` | Profile test/regression prefix + local `git add/commit`; `edit: .worktree/**` | Tech-stack-agnostic TDD implementation |
+| `@reviewer` | `subagent` | Read-only `git`/`gh` + Profile test/regression prefix; `edit: deny` | Dual-axis PR review & fresh-context Flow acceptance |
 
 ## Quick Start
 
@@ -69,46 +60,35 @@ codex plugin add opencode-cabbage@cabbage
 # 1. Install
 opencode plugin add @devcxl/opencode-cabbage
 
-# 2. Run in OpenCode
+# 2. In OpenCode
 # /flow-setup → /flow-requirements → @dev-lifecycle (optionally with /goal)
 ```
 
 ## Architecture
 
-```
-src/                          # Pure TypeScript OpenCode v2.3+ plugin
+```text
+src/
 ├── index.ts                  # Default export (Plugin.define)
-├── plugin.ts                 # Plugin definition: id + setup wiring
-├── cabbage/                  # Zero-dependency TS change-record & OpenSpec validator
-│   ├── engine.ts             # init/new/impact/verify/gate/validate/sync/archive/adopt
-│   ├── validate.ts           # Markdown headings, placeholders, Mermaid fences, local links
-│   └── workflows.ts          # change & incident workflow specs + unified docs mapping
-├── plugin/                   # Setup glue + native hooks + built-in tool
-│   ├── server.ts             # setup(ctx): transforms, context & experimental.idle hooks
-│   ├── builtin-goal.ts       # OpenCode v2.3 opencode.goal RPC reader + idle guard
-│   ├── cabbage-tool.ts       # `cabbage` tool (agent-gated to dev-lifecycle)
-│   ├── install-dir.ts        # Versioned skills dir install
+├── plugin.ts                 # Plugin definition & package root wiring
+├── plugin/
+│   ├── server.ts             # setup(ctx): skill/command/agent transforms & context hook
+│   ├── builtin-goal.ts       # OpenCode v2.3 opencode.goal RPC reader
 │   ├── commands.ts           # /flow-* command loader
-│   ├── skills.ts             # Skill loader + V2 registration entries
-│   ├── prompts.ts            # Prompt loader
-│   ├── bootstrap.ts          # Startup guidance
-│   ├── agents.ts             # Agent loader + native V2 permissions
-│   ├── shell.ts              # Agent shell env isolation
-│   └── prompt-lint.ts        # Dev-time prompt asset consistency checks
-└── kernel/                   # Supporting modules
-    ├── context.ts            # Root CONTEXT.md discovery/injection
-    ├── profile.ts            # AGENTS.md Project Profile parsing
-    └── permission.ts         # Permission matching semantics
+│   ├── skills.ts             # Direct read-only skill loader
+│   ├── prompts.ts            # Instance-scoped prompt/bootstrap loader
+│   ├── agents.ts             # Agent loader + hardened V2 permission renderer
+│   ├── shell.ts              # Non-interactive git shell env
+│   └── prompt-lint.ts        # Dev-time asset linter (excluded from npm tarball)
+└── kernel/
+    ├── context.ts            # Root CONTEXT.md discovery/injection (mtime cache)
+    ├── profile.ts            # AGENTS.md Project Profile parser
+    └── permission.ts         # Last-match-wins permission matcher
 
-assets/                       # Runtime assets (pure Prompt flows)
+assets/
 ├── commands/                 # 7 /flow-* slash commands
-├── skills/                   # 12 flow-* skills
-├── agents/                   # 6 agent definitions
-└── prompts/                  # Guidance prompts
-
-codex-skills/                 # Codex compatibility layer (mirrors assets/, agent-* prefixed)
-hooks/                        # Codex SessionStart hook
-.codex-plugin/                # Codex plugin manifest
+├── skills/                   # 8 compact single-layer skills
+├── agents/                   # 4 core agent definitions
+└── prompts/                  # bootstrap.md
 ```
 
 ## Documentation

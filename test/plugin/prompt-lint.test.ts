@@ -6,68 +6,32 @@ import os from "node:os"
 
 const PROJECT_ROOT = path.resolve(import.meta.dirname || __dirname, "..", "..")
 
-describe("prompt-lint", () => {
-  it("finds no errors in current assets", () => {
+function withTempAssets(fn: (tmp: string) => void) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cabbage-lint-"))
+  try {
+    fn(tmp)
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
+describe("prompt-lint（真实仓库资产）", () => {
+  it("当前资产零 error 且零 warn", () => {
     const { passed, findings } = lintAll(PROJECT_ROOT)
-    const errors: LintFinding[] = findings.filter((f: LintFinding) => f.severity === "error")
-    if (errors.length > 0) {
-      console.error("Lint errors found:")
-      for (const e of errors) {
-        console.error(`  [${e.rule}] ${e.file}: ${e.message}`)
-      }
+    if (findings.length > 0) {
+      console.error(findings.map((f: LintFinding) => `[${f.severity}][${f.rule}] ${f.file}: ${f.message}`).join("\n"))
     }
     expect(passed).toBe(true)
-  })
-
-  it("reports Contract completeness warnings", () => {
-    const { findings } = lintAll(PROJECT_ROOT)
-    const warnings: LintFinding[] = findings.filter((f: LintFinding) => f.rule === "missing-contract-section")
-    expect(warnings.length).toBe(0)
-  })
-
-  it("reports no forbidden patterns", () => {
-    const { findings } = lintAll(PROJECT_ROOT)
-    const forbidden: LintFinding[] = findings.filter(
-      (f: LintFinding) => f.severity === "error" && f.rule.startsWith("no-")
-    )
-    expect(forbidden.length).toBe(0)
-  })
-
-  it("reports no broken references", () => {
-    const { findings } = lintAll(PROJECT_ROOT)
-    const refs: LintFinding[] = findings.filter((f: LintFinding) => f.rule === "broken-reference")
-    expect(refs.length).toBe(0)
-  })
-
-  it("reports no agent capability conflicts", () => {
-    const { findings } = lintAll(PROJECT_ROOT)
-    const conflicts: LintFinding[] = findings.filter((f: LintFinding) => f.rule.includes("capability-conflict"))
-    expect(conflicts.length).toBe(0)
+    expect(findings).toEqual([])
   })
 })
 
-describe("prompt-lint: agent permission rules", () => {
-  it("warns when agent frontmatter is missing permission field", () => {
-    // 批 12 后所有 agent 均已声明 permission —— 不应有 missing-permission 告警
-    const { findings } = lintAll(PROJECT_ROOT)
-    const missing: LintFinding[] = findings.filter((f: LintFinding) => f.rule === "missing-permission")
-    expect(missing.length).toBe(0)
-  })
-
-  it("errors when worker has gh pr create|merge in permission.bash", () => {
-    const { findings } = lintAll(PROJECT_ROOT)
-    const violations: LintFinding[] = findings.filter((f: LintFinding) => f.rule === "worker-gh-write-permission")
-    // developer（backend+frontend 合并后唯一 worker）应合规 — 但规则必须存在并命中 developer
-    expect(violations.length).toBe(0)
-  })
-
-  it("applies worker-gh-write-permission rule to developer agent", () => {
-    // 构造临时 assets 目录：developer.md 声明 gh pr create allow → lint 必须报违规
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cabbage-lint-"))
-    try {
-      fs.mkdirSync(path.join(tmpDir, "assets", "agents", "team"), { recursive: true })
+describe("prompt-lint 规则自证（可证伪负例）", () => {
+  it("拦截 developer 放行 gh pr create / git push 或正文含 gh pr create", () => {
+    withTempAssets((tmp) => {
+      fs.mkdirSync(path.join(tmp, "assets", "agents", "team"), { recursive: true })
       fs.writeFileSync(
-        path.join(tmpDir, "assets", "agents", "team", "developer.md"),
+        path.join(tmp, "assets", "agents", "team", "developer.md"),
         `---
 name: developer
 mode: subagent
@@ -78,146 +42,95 @@ permissions:
   - action: bash
     resource: "gh pr create*"
     effect: allow
-  - action: edit
-    resource: "*"
-    effect: deny
 ---
-
-worker prompt
+run gh pr create
 `,
         "utf8",
       )
-      const { findings } = lintAll(tmpDir)
-      const violations = findings.filter(f => f.rule === "worker-gh-write-permission")
-      expect(violations.length).toBe(1)
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
-    }
+      const rules = lintAll(tmp).findings.map((f) => f.rule)
+      expect(rules).toContain("worker-gh-write-permission")
+      expect(rules).toContain("worker-capability-conflict")
+    })
   })
 
-  it("warns when agent still uses V1 permission frontmatter（不再被识别）", () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cabbage-lint-"))
-    try {
-      fs.mkdirSync(path.join(tmpDir, "assets", "agents", "team"), { recursive: true })
+  it("拦截 subagent 放行 gh api* / curl* / bash *", () => {
+    withTempAssets((tmp) => {
+      fs.mkdirSync(path.join(tmp, "assets", "agents", "team"), { recursive: true })
       fs.writeFileSync(
-        path.join(tmpDir, "assets", "agents", "team", "legacy.md"),
+        path.join(tmp, "assets", "agents", "team", "helper.md"),
         `---
-name: legacy
-mode: subagent
-permission:
-  bash:
-    "*": "deny"
----
-
-legacy prompt
-`,
-        "utf8",
-      )
-      const { findings } = lintAll(tmpDir)
-      const missing = findings.filter(f => f.rule === "missing-permission")
-      expect(missing.length).toBe(1)
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
-    }
-  })
-
-  it("errors when reviewer native permissions do not deny edit", () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cabbage-lint-"))
-    try {
-      fs.mkdirSync(path.join(tmpDir, "assets", "agents", "team"), { recursive: true })
-      fs.writeFileSync(
-        path.join(tmpDir, "assets", "agents", "team", "reviewer.md"),
-        `---
-name: reviewer
+name: helper
 mode: subagent
 permissions:
   - action: bash
-    resource: "*"
-    effect: deny
+    resource: "gh api*"
+    effect: allow
+  - action: bash
+    resource: "curl*"
+    effect: allow
 ---
-
-reviewer prompt
+body
 `,
         "utf8",
       )
-      const { findings } = lintAll(tmpDir)
-      const violations = findings.filter(f => f.rule === "reviewer-write-permission")
-      expect(violations.length).toBe(1)
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
-    }
+      const hits = lintAll(tmp).findings.filter((f) => f.rule === "subagent-overbroad-bash")
+      expect(hits).toHaveLength(2)
+    })
   })
 
-  it("errors when reviewer declares write permission", () => {
-    const { findings } = lintAll(PROJECT_ROOT)
-    const violations: LintFinding[] = findings.filter((f: LintFinding) => f.rule === "reviewer-write-permission")
-    // reviewer.md has edit: "deny" — should be 0 violations
-    expect(violations.length).toBe(0)
+  it("拦截 V1 遗留 permission frontmatter（报 missing-permission）", () => {
+    withTempAssets((tmp) => {
+      fs.mkdirSync(path.join(tmp, "assets", "agents", "team"), { recursive: true })
+      fs.writeFileSync(
+        path.join(tmp, "assets", "agents", "team", "legacy.md"),
+        "---\nname: legacy\nmode: subagent\npermission:\n  bash:\n    \"*\": deny\n---\nbody\n",
+        "utf8",
+      )
+      expect(lintAll(tmp).findings.some((f) => f.rule === "missing-permission")).toBe(true)
+    })
   })
 
-  it("warns when capabilities are inconsistent with permission", () => {
-    const { findings } = lintAll(PROJECT_ROOT)
-    const warnings: LintFinding[] = findings.filter((f: LintFinding) => f.rule === "capability-permission-mismatch")
-    // Current agents should not have mismatches (we'll verify)
-    // This test ensures the rule runs and doesn't false-positive
-    expect(warnings.length).toBe(0)
-  })
-})
-
-describe("prompt-lint: skill/command convergence (R12)", () => {
-  const EXPECTED_SKILLS = [
-    "flow-change", "flow-code", "flow-design", "flow-docs",
-    "flow-incident", "flow-release", "flow-requirements", "flow-research",
-    "flow-review", "flow-setup", "flow-tasks", "flow-tdd",
-  ]
-  const EXPECTED_COMMANDS = [
-    "flow-setup", "flow-requirements", "flow-design", "flow-tasks", "flow-code", "flow-review", "flow-release",
-  ]
-
-  function writeSkill(root: string, name: string, body: string) {
-    const dir = path.join(root, "assets", "skills", name)
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(dir, "SKILL.md"), `# ${name}\n\n${body}`, "utf8")
-  }
-
-  function writeCommand(root: string, name: string, body: string) {
-    const dir = path.join(root, "assets", "commands")
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(dir, `${name}.md`), `---\ndescription: ${name}\n---\n\n${body}`, "utf8")
-  }
-
-  function makeValidAssets(root: string) {
-    for (const s of EXPECTED_SKILLS) writeSkill(root, s, `## Contract\n### Trigger\n### Inputs\n### Preconditions\n### Procedure\n### Outputs\n### Failure\n### Idempotency\n### Prohibited Actions`)
-    for (const c of EXPECTED_COMMANDS) writeCommand(root, c, "body")
-  }
-
-  it("passes a valid 12-skill / 7-command assets tree", () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cabbage-lint-conv-"))
-    try {
-      makeValidAssets(tmp)
-      const { findings } = lintAll(tmp)
-      expect(findings).toEqual([])
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true })
-    }
+  it("拦截 reviewer 未 deny edit、architect 允许写 assets/**", () => {
+    withTempAssets((tmp) => {
+      fs.mkdirSync(path.join(tmp, "assets", "agents", "team"), { recursive: true })
+      fs.writeFileSync(
+        path.join(tmp, "assets", "agents", "team", "reviewer.md"),
+        "---\nname: reviewer\nmode: subagent\npermissions:\n  - action: bash\n    resource: \"*\"\n    effect: deny\n---\nbody\n",
+        "utf8",
+      )
+      fs.writeFileSync(
+        path.join(tmp, "assets", "agents", "team", "architect.md"),
+        "---\nname: architect\nmode: subagent\npermissions:\n  - action: edit\n    resource: \"assets/**\"\n    effect: allow\n---\nbody\n",
+        "utf8",
+      )
+      const rules = lintAll(tmp).findings.map((f) => f.rule)
+      expect(rules).toContain("reviewer-write-permission")
+      expect(rules).toContain("architect-overbroad-edit")
+    })
   })
 
-  it("flags handoff/test residue inside skill/command/bootstrap content", () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cabbage-lint-conv-"))
-    try {
-      makeValidAssets(tmp)
-      writeSkill(tmp, "flow-code", "加载 flow-handoff 打包进度；触发 /test 诊断")
-      const { findings } = lintAll(tmp)
-      const residue = findings.filter(f => f.rule === "handoff-test-residue")
-      expect(residue.length).toBeGreaterThanOrEqual(1)
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true })
-    }
-  })
-
-  it("current assets have no handoff/test residue", () => {
-    const { findings } = lintAll(PROJECT_ROOT)
-    const violations = findings.filter(f => f.rule === "handoff-test-residue")
-    expect(violations.length).toBe(0)
+  it("拦截已移除资产/工具残留与断链 references", () => {
+    withTempAssets((tmp) => {
+      const dir = path.join(tmp, "assets", "skills", "flow-code")
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(
+        path.join(dir, "SKILL.md"),
+        `---
+name: flow-code
+description: test
+---
+## 步骤
+调用 cabbage({op:"new"}) 并参考 \`references/missing.md\`
+## 输出
+ok
+## 约束
+ok
+`,
+        "utf8",
+      )
+      const rules = lintAll(tmp).findings.map((f) => f.rule)
+      expect(rules).toContain("removed-asset-residue")
+      expect(rules).toContain("broken-reference")
+    })
   })
 })

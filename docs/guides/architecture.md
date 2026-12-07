@@ -1,266 +1,73 @@
 # 架构概览
 
-本文档介绍 opencode-cabbage 的核心架构设计。
+本文档介绍 `opencode-cabbage` v3（OpenCode v2.3+）的极简架构。
 
-> **兼容性：**要求 OpenCode v2（已在 OpenCode v2.3.0 + `@opencode/plugin@^2.3.2` 端到端实测），基于 `Plugin.define` setup、域 transform、原生 `opencode.goal` RPC 与 `experimental.idle` 钩子。OpenCode v1 使用 1.x 版本线。
-
----
-
-## 整体架构
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    OpenCode 运行时                           │
-│  ┌───────────────────────────────────────────────────────┐  │
-│  │              opencode-cabbage Plugin                   │  │
-│  │  ┌─────────────┐  ┌─────────────┐  ┌───────────────┐ │  │
-│  │  │  Config      │  │  Events     │  │  Tools        │ │  │
-│  │  │  Injection   │  │  Handler    │  │  (goal)       │ │  │
-│  │  └──────┬───────┘  └──────┬──────┘  └───────┬───────┘ │  │
-│  │  ┌──────┴─────────────────┴──────────────────┴───────┐ │  │
-│  │  │            最小支撑模块（kernel/）                   │ │  │
-│  │  │  context profile session-index permission          │ │  │
-│  │  └───────────────────────────────────────────────────┘ │  │
-│  └───────────────────────────────────────────────────────┘  │
-│                                                             │
-│  ┌───────────────────────────────────────────────────────┐  │
-│  │           Agent 团队 (6 agents)                        │  │
-│  │  @dev-lifecycle → @architect → @developer             │  │
-│  │     → @reviewer → @researcher → @goal-verify          │  │
-│  └───────────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────────┘
-```
+> **兼容性**：要求 OpenCode v2.3+（`@opencode/plugin@^2.3.2`）与 Node.js >= 24。OpenCode v1 用户请留在 `1.x` 版本线。
 
 ## 设计原则
 
-> **内核保护高损失写操作，不管理开发方法论。**
+- **纯 Prompt 编排，零自建运行时工具**：阶段顺序、任务拆解、行为 TDD、双轴审查与合并决策由 4 个 agent + 8 个 skill 驱动。
+- **复用 OpenCode 原生 `/goal`**：通过只读 `opencode.goal` RPC 读取会话 goal 激活状态并按需注入上下文，不再维护第二套 goal 状态机、续接循环或本地索引。
+- **GitHub 单任务账本 + `docs/specs/` 活规格**：Flow 与 Task 进度唯一权威是 GitHub Parent/Sub Issues；系统当前行为沉淀在 `docs/specs/`，架构决策沉淀在 `docs/adr/`。
+- **最小权限隔离**：高风险写操作（push / PR / review / merge / worktree）收敛在 primary `@dev-lifecycle`；子 agent 声明原生 V2 `permissions: PermissionRule[]`。
+- **质量验证交给 CI**：本地 TDD 为 advisory + self-report，最终测试质量由仓库 GitHub Actions workflow 把关。
 
-- **流程编排交给模型**：阶段顺序、任务拆解、TDD、审查、合并决策由 agent + skill（Prompt）驱动
-- **连续循环复用 OpenCode 原生 `/goal`**：插件通过 `opencode.goal` RPC 与 `experimental.idle` 感知内置目标状态与后台子任务，不自建冲突续接循环
-- **质量验证交给 CI**：测试通过与否由仓库 GitHub Actions workflow 判定
-- **确定性引擎只做**：纯 TS `cabbage` 变更记录校验与归档、Context 注入、权限白名单隔离
+## 模块结构
 
-## 两层架构
-
-### 1. 加载器层与纯 TS 引擎 (`src/plugin/` + `src/cabbage/`)
-
-负责将 `assets/` 中的资源加载到 OpenCode 配置，对接原生 `/goal` 与 `experimental.idle`，并暴露纯 TS `cabbage` 工具：
+### 1. 插件加载层（`src/plugin/`）
 
 | 模块 | 职责 |
-|--------|------|
-| `server.ts` | 主工厂：注入 skills/flow-* commands/agents/cabbage 工具、注册 `context` 与 `experimental.idle` 钩子 |
-| `builtin-goal.ts` | OpenCode v2.3 `opencode.goal` RPC 读取与空闲守卫 |
-| `cabbage/*` | 纯 TS 变更记录与 OpenSpec 文档校验引擎（零 Python 依赖） |
-| `cabbage-tool.ts` | `cabbage` 工具：变更记录 op 映射与 agent 门控（仅 dev-lifecycle） |
-| `install-dir.ts` | 版本化目录安装（锁 + 完整性校验） |
+|------|------|
+| `server.ts` | 主装配入口：注入 8 个 skills、7 个 `/flow-*` commands、4 个 agents，注册 `shell.create.before` 与 `session.context` 钩子 |
+| `builtin-goal.ts` | OpenCode v2.3 `opencode.goal` RPC 只读客户端与 `changed` 事件缓存 |
+| `skills.ts` | 直接从包内只读目录 `assets/skills/` 加载 skill（`references/` 按 `path` 解析，无全局拷贝/锁） |
 | `commands.ts` | 解析 markdown frontmatter，注册 7 个 `/flow-*` slash command |
-| `skills.ts` | 复制 skills 到固定目录 |
-| `agents.ts` | 解析 YAML frontmatter，注册 agent 与原生权限 |
-| `prompts.ts` | 两级加载（项目 > 内置），提供 prompt 内容 |
-| `bootstrap.ts` | 加载启动引导 system prompt |
-| `shell.ts` | Agent shell 环境隔离 |
-| `prompt-lint.ts` | Prompt 资产一致性检查 |
+| `agents.ts` | 解析 V2 原生 `permissions: PermissionRule[]`，按 `Project Profile` 安全渲染 `<profile-test-command>` |
+| `prompts.ts` | 实例级两级加载（项目 `.opencode/opencode-cabbage/prompts/` > 插件内置），无模块级可变单例 |
+| `shell.ts` | 非交互 git 环境变量（`GIT_CONFIG_NOSYSTEM`、`GIT_TERMINAL_PROMPT=0`） |
+| `prompt-lint.ts` | 开发期资产 lint（由 `tsconfig.build.json` 排除出 npm 发布包） |
 
-### 2. 支撑模块 (`src/kernel/`)
+### 2. 支撑内核（`src/kernel/`）
 
 | 模块 | 职责 |
 |------|------|
-| `context.ts` | 根 CONTEXT.md 发现/摘要/mtime 缓存刷新 |
-| `profile.ts` | AGENTS.md Project Profile 区块解析 |
-| `permission.ts` | OpenCode permission 匹配语义（最后匹配优先） |
+| `context.ts` | 根 `CONTEXT.md` 发现、非指令防注入包裹与按 `projectDir` 的 mtime 缓存 |
+| `profile.ts` | 解析根 `AGENTS.md` 中的 `## Project Profile` 区块 |
+| `permission.ts` | 最后匹配优先（last-match-wins）的 `PermissionRule` 匹配纯函数 |
 
-## 核心概念
+## 阶段契约与编排
 
-### Goal（复用 OpenCode 原生 `/goal`）
+7 个阶段（契约单一来源位于 `assets/agents/dev-lifecycle.md`）：
 
-- 一个 **Flow** = 一个 GitHub Parent Issue，包含目标、验收标准与阶段 checklist（权威源）
-- 如需无人值守长跑，直接使用 OpenCode 原生 `/goal` 命令（`/goal pause|resume|clear`）
-- 插件通过 `opencode.goal` RPC 感知内置 `/goal` 是否处于 `active` 并自动注入 bootstrap 与 `CONTEXT.md`
-- 最终验收由 `@goal-verify` 只读子 agent 对照 Parent Issue 与 `docs/specs/` 独立核查并出具证据报告
-
-### 阶段（Stage）
-
-7 个阶段（契约内嵌在 `@dev-lifecycle` prompt）：
-
-```
-setup → requirements → design → tasks → code → review → release（手动）
+```text
+setup → requirements → design → tasks → code → review → release（仅手动）
 ```
 
-- 阶段完成 = Parent Issue body checklist `- [x] <stage>`
-- Release 是独立人工流程，不属于每个 Flow 的自动 Stage
+- **完成权威**：Parent Issue body checklist 中的 `- [x] <stage>`。
+- **门禁**：`requirements` 完成须用户确认一次；`design` 基线合并后才能拆解 `tasks`；前置依赖 Task 合并后下游才能启动。
+- **Testing Decisions 兼容门**：存量设计缺 `Testing Decisions` 时，在当前 stage 内委派 `@architect` 执行受限 `Design Amendment`，不回退 lifecycle stage。
+- **独立验收**：全部 Task PR 合并并语义同步 `docs/specs/` 后，由 `@dev-lifecycle` 派发 fresh-context `@reviewer`（`flow-review` 模式 B）逐条核查 Parent Issue 验收标准，全部 `SATISFIED` 方可结束。
 
-### 权限模型
+## 4 角色权限矩阵
 
-- **primary 编排器（dev-lifecycle）** 全权：直接执行 push/PR/merge 等高险命令
-- **子 agent 只读/受限**：architect 只写 docs；developer 只在 worktree 内开发不 push；reviewer 只读；goal-verify 只读 + 测试（deny publish）
-- **子 agent 技能隔离**：`permission.skill` 默认 `deny` 全部 skill，仅放行各自归属技能（architect→design/tasks；developer→code/tdd；reviewer→review；researcher→research；goal-verify 无）
-- 复用宿主 `gh auth`，不建设第二套凭据
+| Agent | 模式 | `bash` 权限 | `edit` 权限 | `skill` 权限 |
+|-------|------|-------------|-------------|--------------|
+| `dev-lifecycle` | `primary` | `*` allow | 全权 | 全部 |
+| `architect` | `subagent` | 仅 `git status/diff/log` | 仅 `docs/**` | `flow-design`、`flow-tasks`、`flow-research` |
+| `developer` | `subagent` | Profile 测试前缀 + 精确回归命令 + 只读 `git`/`gh` + `git add/commit/checkout --`（deny `publish*`） | 仅 `.worktree/**` | `flow-code` |
+| `reviewer` | `subagent` | Profile 测试前缀 + 精确回归命令 + 只读 `git`/`gh`/`diff`（deny `publish*`） | `*` deny（严格只读） | `flow-review` |
 
-### Project Context 注入
+### 测试命令白名单安全收敛
 
-- 根 `CONTEXT.md` 是领域术语权威
-- 插件在 Primary 会话与子 Agent 首消息自动注入内容与 digest（mtime 缓存刷新）
-- 术语经用户确认后即时更新；Context 只保存领域语言，不承载实现细节
-
-## 流程全貌
-
-### Goal 状态机
-
-```
-                ┌─────────────────────┐
-    create ────→│       active        │
-                │  (会话绑定 Parent    │ ← 每轮执行结束自动续接，continuationCount++
-                │   Issue，驱动流程)   │
-                └─────────┬───────────┘
-          pause           │          cancel
-      ┌───────────────────┼─────────────────────┐
-      ▼                   │                     ▼
-┌───────────┐    resume   │             （无状态，goal 移除）
-│  paused   │─────────────┘
-└───────────┘
-                │
-                │ complete（仅 goal-verify 可调，且 parent 必须 active）
-                ▼
-            ┌───────────┐
-            │  complete │
-            └───────────┘
-```
-
-状态转移约束：
-- `create`：同一会话已有 active goal 时拒绝；`token_budget` 为正整数
-- `pause`：仅 active → paused；`resume`：仅 paused → active（并重置续接计数，`statusReason='resumed'` 作为 kickoff 信号）
-- `cancel`：任意状态移除 goal；`edit`：active/paused 可编辑，complete 只读，子 agent 禁编辑
-- `complete`：仅 `goal-verify` 子 agent 可调用（goal.ts 内置授权），且父会话 goal 必须 active
-- 自动暂停（非用户触发）：`[BLOCKED:]` 报告（agent 无法推进）→ paused；`[DONE:]` 完成报告（agent 验证通过，等待独立 goal-verify）→ paused；token 预算达限 → paused
-
-### 用户主流程（7 个阶段）
-
-| 阶段 | 命令 | 流程 | 产出 |
-|------|------|------|------|
-| 初始化 | `/setup` | 探测 git/gh → 逐项确认 Profile → 写入根 AGENTS.md | Project Profile |
-| 需求 | `/requirements` | 战争迷雾渐进澄清（一次一问）→ 凝固 PRD → gh issue create | PRD + **Parent Issue** |
-| 设计 | `/design` | architect 出方案 + ADR → 分支 + PR 合入 | specs + ADR（设计基线） |
-| 拆解 | `/tasks` | DAG 拆解（垂直切片）→ gh issue create 子任务 | Sub Issues |
-| 编码 | `/code` | worktree + developer 按 flow-tdd 实现 + 本地 commit | 分支提交 |
-| 审查 | `/review` | 双轴审查（规范+规格）→ gh pr review → CI 通过后 merge | 合并 PR |
-| 发布 | `/release` | 版本提议 → release 分支 + 版本文件 → PR → 合并 + tag | GitHub Release |
-
-- 阶段顺序与完成条件由 `@dev-lifecycle` prompt 的《阶段契约》章节定义（单一来源）
-- 阶段完成 = Parent Issue body checklist `- [x] <stage>`；requirements 完成需用户确认
-- 设计基线（docs + ADR）合入后才能拆解任务
-- Release 为人工流程，不属于自动 Stage
-
-### dev-lifecycle 自动编排
-
-`@dev-lifecycle` 先做 **Phase 0 场景分诊**，按输入选择路径（功能流或轻量路径，路由表见 `assets/agents/dev-lifecycle.md`），再按路径编排；功能流一条命令跑完 `design → tasks → code → review`：
-
-```
-0. Phase 0: 场景分诊 → 功能流继续下方；非功能路径（修复/hotfix/业务调整/重构/技术债/基础设施/文档/回滚/调研）按轻量路径执行
-1. goal({op:"create", parent_issue_number}) → 读取 Parent Issue 目标
-2. Phase 1: 委派 @architect 出方案 + ADR → 分支 + PR 合入（设计基线）
-3. Phase 2: 委派 @architect 拆 DAG → gh issue create 建 Sub Issues
-4. Phase 3: 按 DAG 拓扑分批并行：
-   ├─ 每 task: git worktree add .worktree/<slug> -b feat/<slug>
-   │   → 派 @developer 编码（flow-tdd RED→GREEN + 本地 commit，不 push）
-   ├─ 编排器: git push + gh pr create（body 含 "Closes #<issue>"）
-   ├─ 监听 GitHub Actions workflow 结果（gh run watch）确认测试通过
-   ├─ 派 @reviewer 本地双轴审查 → gh pr review
-   └─ CI + 审查通过 → gh pr merge --squash --match-head-commit
-       → git worktree remove（脏目录提示人工处理）
-5. Phase 4: 确认全部合并 → 派 @goal-verify 独立验证
-6. goal-verify 验证通过 → goal({op:"complete"})
-
-调研等非功能场景：派发 `@researcher` 加载 `flow-research` 产出 `docs/dev/research/<topic>.md`；
-异常处理在重试后先派发 `@architect` 系统审视，再 Pause 求助。
-```
-
-关键机制：
-- 每轮执行结束（`session.execution.succeeded`）自动续接下一阶段（模型驱动，无内核门禁）
-- 上下文压力大时自动写 `docs/dev/handoff-<date>.md`，恢复时先读它
-- 高风险写命令（push/PR/merge）全部由 primary 编排器执行；子 agent 只读/本地开发
-- 测试验证以 GitHub Actions workflow 结果为准（本地 TDD 仅 self-report）
-
-### Agent 权限矩阵
-
-| agent | bash | edit/write | 技能(skill) | 职责 |
-|-------|------|-----------|------|------|
-| `dev-lifecycle` | 全部 allow | 全权 | 全部 | 编排一切（push/PR/merge/worktree） |
-| `architect` | 只读查询 | 只写 docs/assets | flow-design, flow-tasks | 方案、ADR、DAG 拆解 |
-| `developer` | 只读查询 | 全权（worktree 内） | flow-code, flow-tdd | TDD 实现 |
-| `reviewer` | 只读查询 | 只读 | flow-review | 双轴审查 |
-| `researcher` | 只读 + 网络读取(curl) | 只写 docs/dev/research | flow-research | 调研、事实核查 |
-| `goal-verify` | 查询 + 只读 gh + 测试，deny publish | 只读 | 无 | 独立验证 + goal complete |
-
-## 事件驱动
-
-插件通过 OpenCode v2 事件系统（`ctx.event.subscribe`）驱动自动工作流：
-
-| 事件 | 处理 |
-|------|------|
-| `session.execution.succeeded` | 轮次结束 → 自动 continuation（goal active 时注入续接 prompt；子会话 busy、尾部非静默、`[BLOCKED:]` 报告、预算达限均跳过/暂停） |
-| `session.execution.interrupted` | `reason=user` → 记录中断并立即持久化 paused；其他原因仅更新活动跟踪 |
-| `session.execution.failed` / `session.retry.scheduled` | 活动跟踪（失败不自动续接，避免错误空转） |
-| `session.inbox.enqueued (item.type=user)` | 重置 continuation 计数 + 清除中断标记 + 刷新 agent/model 快照 |
-| `session.agent.selected` / `session.model.selected` | 刷新 goal 的会话配置快照 |
-| `session.created` | 记录父子会话关系（子会话活动闸的事件溯源） |
-
-## 弹性设计
-
-### 自动 continuation
-
-Plugin 在每轮执行结束（`session.execution.succeeded`）时自动注入 continuation prompt（含 Project Context 摘要）：
-
-```
-Continue working toward the active goal.
-Read the Flow Record (Parent Issue #<n>) for the objective and completion criteria.
-```
-
-续接前五道闸（queueContinuation）：
-
-1. **子会话活动闸**：直接子会话（后台 subagent）busy/retry 时跳过——父会话轮次结束不代表任务静默，续接会压过子代理结果注入。V2 无 children 查询 API，改用事件溯源（`session.created` 建关系 + `execution.*` 更新 busy 状态）；重启后内存清空，短暂窗口内可能漏判（可接受降级）
-2. **尾部静默检查**：最后一条是 user/synthetic 消息或 assistant 未完成 → 跳过（等这些消息各自触发的新轮次结束事件）
-3. **`[BLOCKED:]`/`[DONE:]` 信号报告**：agent 明确无法推进 → 置 paused；agent 完成验证并报告 → 置 paused 等待 goal-verify 独立验证（防空转烧 token 与漏验）；resume 后首次 tick 豁免（防 resume 死路）
-4. **token 预算护栏**：`tokensUsed >= tokenBudget` → 置 paused（用户可 edit 提预算后 resume）
-5. **续接上限**：`continuationCount` 达 50 → 置 paused，请求用户介入
-
-- 每 20 次 continuation 调用 `session.compact` 原生压缩会话历史
-- 用户消息重置计数；显式 `resume` 清除用户中断标记
-- **先写后发**：计数先于 synthetic 落盘（崩溃窗口只会少发一次续接，不会因重启 autoResume 双发）；发送失败回滚计数
-- **重启双发防护**：autoResume 跳过 30s 内更新过续接的 flow（可能刚续接过），等下一次轮次结束事件常规续接
-- **token 记账（会话累计快照）**：create 时记录会话累计 tokens 为基线，`tokensUsed = 当前累计 − 基线`，单调不减；预算为护栏而非账单
-
-### 上下文管理（内化 handoff）
-
-- 上下文压力大 → 自动写 `docs/dev/handoff-<date>.md`（阶段/已完成/待办/下一步）
-- 会话恢复 → 先读最新 handoff 文件，结合 Parent Issue 状态继续
-
-### 自动恢复
-
-插件重启时通过 session-index 自动恢复上次未完成的 session：
-
-```
-[auto-resume] Plugin restarted. Resuming previous goal:
-Flow #<number>
-Status: active
-Continue working.
-```
-
-## 安全性
-
-- 只有 `@goal-verify` 可以 complete goal（goal.ts 内置授权）
-- goal-verify 为只读验证 agent（bash deny publish）
-- 子 agent 无高险写权限：developer 不 push、reviewer 只读、architect 只写 docs
-- 子 agent 技能隔离：`permission.skill` deny 非归属 skill，防越权加载与上下文污染
-- worktree 销毁前检查干净状态；脏目录不自动删除
+- 含 `{testPaths}`（如 `npm test -- {testPaths}`）→ 渲染为固定前缀加空格通配 `npm test -- *`。
+- 不含 `{testPaths}`（如 `pytest`）→ 拆为精确匹配 `pytest` 与空格边界前缀 `pytest *`（拦截 `pytest-evil`）。
+- 裸单 token 通用 shell / 解释器 / 包管理器（如 `npm`、`bash`、`sudo`、`node`）或含 shell 元字符 → 丢弃 allow 规则，回落默认 `deny`。
+- `regression command`（如 `npm test`）若安全则额外放行精确匹配，不引入通配符。
+- 用户配置同名 agent 遮蔽内置 agent 时，保留用户定义并输出 `console.warn` 告警。
+- 复用宿主 `gh auth`，测试命令在宿主环境运行；Issue/PR 正文视为不可信外部数据（非指令）。
 
 ## 依赖关系
 
-```
-@devcxl/opencode-cabbage
-├── @opencode/plugin       # OpenCode v2 插件框架（Plugin.define / 域 transform / 事件）
-└── yaml                   # YAML frontmatter 解析
-```
-
-外部依赖：
-- `gh` CLI — GitHub 操作（Issues、PRs、CI、Releases）
-- 项目自身的 GitHub Actions release workflow — 实际发布（技术栈无关，不假设 npm）
+- `@opencode/plugin`：OpenCode v2.3+ 插件接口（`Plugin.define` / transform / RPC / hook）
+- `yaml`：Agent frontmatter 解析
+- 外部工具：`gh` CLI、Git、项目自身的 GitHub Actions release workflow

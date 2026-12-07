@@ -2,47 +2,54 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest"
 import fs from "node:fs"
 import path from "node:path"
 import os from "node:os"
-import { setupSkillsDir } from "../src/plugin/skills.js"
-import { readFile } from "node:fs/promises"
+import { loadBootstrap, loadPrompt } from "../src/plugin/prompts.js"
+import { loadSkillEntries } from "../src/plugin/skills.js"
 
-function assetPath(name: string): string {
-  return path.resolve(import.meta.dirname || __dirname, "..", "assets", name)
-}
+const PROJECT_ROOT = path.resolve(import.meta.dirname || __dirname, "..")
 
 let tmpDir: string
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cabbage-prompt-test-"))
-  process.env.CABBAGE_SKILLS_DIR = path.join(tmpDir, "skills")
 })
 
 afterEach(() => {
-  delete process.env.CABBAGE_SKILLS_DIR
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
-describe("setupSkillsDir 产出的 skill 内容", () => {
-  it("flow-design SKILL.md references project root CONTEXT.md（内置 _context 已删除）", async () => {
-    const sourceSkills = assetPath("skills")
+describe("loadPrompt / loadBootstrap（实例级多项目隔离，#137）", () => {
+  it("优先加载各自项目目录下的覆盖文件，不互相污染", async () => {
+    const projectA = path.join(tmpDir, "proj-a")
+    const projectB = path.join(tmpDir, "proj-b")
+    fs.mkdirSync(path.join(projectA, ".opencode", "opencode-cabbage", "prompts"), { recursive: true })
+    fs.mkdirSync(projectB, { recursive: true })
+    fs.writeFileSync(
+      path.join(projectA, ".opencode", "opencode-cabbage", "prompts", "bootstrap.md"),
+      "<EXTREMELY_IMPORTANT>custom A</EXTREMELY_IMPORTANT>",
+      "utf8",
+    )
 
-    const destDir = await setupSkillsDir(sourceSkills)
-
-    const skillPath = path.join(destDir, "flow-design", "SKILL.md")
-    const content = await readFile(skillPath, "utf8")
-    // 批 15：内置 context 注入删除，flow-design 应引用仓库根 CONTEXT.md
-    expect(content).not.toContain("_context/CONTEXT.md")
-    expect(content).toContain("CONTEXT.md")
+    const [bootA, bootB] = await Promise.all([
+      loadBootstrap(PROJECT_ROOT, projectA),
+      loadBootstrap(PROJECT_ROOT, projectB),
+    ])
+    expect(bootA).toContain("custom A")
+    expect(bootB).not.toContain("custom A")
+    expect(bootB).toContain("EXTREMELY_IMPORTANT")
+    expect(await loadPrompt(PROJECT_ROOT, projectB, "missing-name")).toBe("")
   })
+})
 
-  it("flow-requirements SKILL.md embeds decision-map and grilling concepts", async () => {
-    const sourceSkills = assetPath("skills")
-    const destDir = await setupSkillsDir(sourceSkills)
+describe("内置 skill 核心语义", () => {
+  it("flow-design 引用根 CONTEXT.md，flow-requirements 内嵌 Decision Map 与一次一问", async () => {
+    const entries = await loadSkillEntries(path.join(PROJECT_ROOT, "assets", "skills"))
+    const design = entries.find((e) => e.id === "flow-design")!
+    const req = entries.find((e) => e.id === "flow-requirements")!
 
-    const skillPath = path.join(destDir, "flow-requirements", "SKILL.md")
-    const content = await readFile(skillPath, "utf8")
-    // 不再引用外部模板文件，而是内嵌 Decision Map 和 Grilling 方法论
-    expect(content).toContain("Decision Map")
-    expect(content).toContain("一次只问一个问题")
-    expect(content).toContain("Phase A")
+    expect(design.content).toContain("CONTEXT.md")
+    expect(design.content).not.toContain("_context/CONTEXT.md")
+    expect(req.content).toContain("Decision Map")
+    expect(req.content).toContain("一次只问一个问题")
+    expect(req.content).toContain("Phase A")
   })
 })

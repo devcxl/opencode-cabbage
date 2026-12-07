@@ -17,35 +17,42 @@ let harness: Harness
 beforeEach(async () => {
   tmpDir = await mkdtemp(path.join(os.tmpdir(), "cabbage-server-context-"))
   resetContextCache()
-  process.env.CABBAGE_SKILLS_DIR = path.join(tmpDir, "skills")
   harness = await makeHarness(tmpDir, projectRoot)
 })
 
 afterEach(async () => {
   harness.cleanup()
   resetContextCache()
-  delete process.env.CABBAGE_SKILLS_DIR
   await rm(tmpDir, { recursive: true, force: true })
 })
 
 describe("setup — 资产与原生钩子注册", () => {
-  it("注册全部 flow skills / flow-* 避让命令 / 纯 TS cabbage 工具", () => {
-    const skillIds = harness.skillAdds.map((s) => s.id)
-    expect(skillIds).toContain("flow-setup")
-    expect(skillIds).toContain("flow-review")
-    expect(skillIds.length).toBe(12)
+  it("直接从包目录注册 8 个 flow skills、7 个 /flow-* 命令、0 自定义工具与 context 钩子", () => {
+    expect(harness.skillAdds.map((s) => s.id)).toEqual([
+      "flow-code",
+      "flow-design",
+      "flow-release",
+      "flow-requirements",
+      "flow-research",
+      "flow-review",
+      "flow-setup",
+      "flow-tasks",
+    ])
+    expect(harness.skillAdds[0]!.path).toBe(path.join(projectRoot, "assets", "skills", "flow-code"))
 
-    expect(harness.commandAdds.map((c) => c.name).sort()).toEqual(
-      ["flow-code", "flow-design", "flow-release", "flow-requirements", "flow-review", "flow-setup", "flow-tasks"].sort(),
-    )
+    expect(harness.commandAdds.map((c) => c.name).sort()).toEqual([
+      "flow-code",
+      "flow-design",
+      "flow-release",
+      "flow-requirements",
+      "flow-review",
+      "flow-setup",
+      "flow-tasks",
+    ])
 
-    const toolNames = harness.toolAdds.map((t) => t.name)
-    expect(toolNames).toEqual(["cabbage"])
-    const cabbageTool = harness.toolAdds.find((t) => t.name === "cabbage")!
-    expect((cabbageTool.options as { permission?: string })?.permission).toBe("cabbage")
-
+    expect(harness.toolAdds).toEqual([])
     expect(harness.sessionHooks.has("context")).toBe(true)
-    expect(harness.sessionHooks.has("experimental.idle")).toBe(true)
+    expect(harness.sessionHooks.has("experimental.idle")).toBe(false)
   })
 })
 
@@ -66,24 +73,18 @@ describe("buildFirstUserInjection — 注入决策", () => {
   })
 
   it("Primary 无 CONTEXT.md 时仅注入 bootstrap", () => {
-    const text = buildFirstUserInjection({ hasGoal: true, isSubAgent: false, contextBlock: null, bootstrap })
-    expect(text).toBe(bootstrap)
+    expect(buildFirstUserInjection({ hasGoal: true, isSubAgent: false, contextBlock: null, bootstrap })).toBe(bootstrap)
   })
 
-  it("子 agent 注入 context 但不注入 bootstrap", () => {
+  it("子 agent 仅注入 context 不注入 bootstrap", () => {
     const text = buildFirstUserInjection({ hasGoal: false, isSubAgent: true, contextBlock, bootstrap })
     expect(text).toContain(CONTEXT_MARKER)
     expect(text).not.toContain("EXTREMELY_IMPORTANT")
   })
 
-  it("goal 未激活且非子 agent → 不注入", () => {
-    const text = buildFirstUserInjection({ hasGoal: false, isSubAgent: false, contextBlock, bootstrap })
-    expect(text).toBeNull()
-  })
-
-  it("子 agent 无 CONTEXT.md → 不注入", () => {
-    const text = buildFirstUserInjection({ hasGoal: false, isSubAgent: true, contextBlock: null, bootstrap })
-    expect(text).toBeNull()
+  it("goal 未激活且非子 agent / 子 agent 无 CONTEXT.md → 不注入", () => {
+    expect(buildFirstUserInjection({ hasGoal: false, isSubAgent: false, contextBlock, bootstrap })).toBeNull()
+    expect(buildFirstUserInjection({ hasGoal: false, isSubAgent: true, contextBlock: null, bootstrap })).toBeNull()
   })
 })
 
@@ -101,7 +102,6 @@ describe("context hook — OpenCode v2.3 内置 /goal 与编排器注入", () =>
     await harness.sessionHooks.get("context")!(event)
     const text = event.system.map((p) => p.text).join("\n")
     expect(text).toContain("EXTREMELY_IMPORTANT")
-    expect(text).toContain("Project Context (auto-injected)")
     expect(text).toContain(CONTEXT_MARKER)
   })
 
@@ -120,7 +120,6 @@ describe("context hook — OpenCode v2.3 内置 /goal 与编排器注入", () =>
     const event = makeSystemEvent("sess-child", "developer")
     await harness.sessionHooks.get("context")!(event)
     const text = event.system.map((p) => p.text).join("\n")
-    expect(text).toContain("Project Context (auto-injected)")
     expect(text).toContain(CONTEXT_MARKER)
     expect(text).not.toContain("EXTREMELY_IMPORTANT")
   })
@@ -138,11 +137,5 @@ describe("context hook — OpenCode v2.3 内置 /goal 与编排器注入", () =>
     event.system.push({ type: "text", text: `already injected <!-- ${CONTEXT_MARKER} -->` })
     await harness.sessionHooks.get("context")!(event)
     expect(event.system).toHaveLength(1)
-  })
-
-  it("experimental.idle 钩子可安全响应后台任务与空闲态", async () => {
-    const idleHook = harness.sessionHooks.get("experimental.idle")!
-    await expect(idleHook({ sessionID: "sess-1", background: [{ kind: "subagent" }] })).resolves.toBeUndefined()
-    await expect(idleHook({ sessionID: "sess-1", background: [] })).resolves.toBeUndefined()
   })
 })

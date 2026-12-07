@@ -2,197 +2,115 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest"
 import fs from "node:fs"
 import path from "node:path"
 import os from "node:os"
-import { setupSkillsDir } from "../src/plugin/skills.js"
+import { loadSkillEntries } from "../src/plugin/skills.js"
+
+const PROJECT_ROOT = path.resolve(import.meta.dirname || __dirname, "..")
+const ASSETS_SKILLS_DIR = path.join(PROJECT_ROOT, "assets", "skills")
 
 let tmpDir: string
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cabbage-skill-test-"))
-  process.env.CABBAGE_SKILLS_DIR = path.join(tmpDir, "skills")
 })
 
 afterEach(() => {
-  delete process.env.CABBAGE_SKILLS_DIR
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
-function createSkill(dir: string, name: string, content: string): string {
-  const skillDir = path.join(dir, `flow-${name}`)
-  fs.mkdirSync(skillDir, { recursive: true })
-  const filePath = path.join(skillDir, "SKILL.md")
-  fs.writeFileSync(filePath, content, "utf8")
-  return filePath
-}
+describe("loadSkillEntries", () => {
+  it("loads skills directly from source dir in sorted order and skips underscore/incomplete dirs", async () => {
+    for (const [dir, body] of [
+      ["flow-beta", "---\nname: flow-beta\ndescription: Beta skill\n---\n# beta"],
+      ["flow-alpha", "---\nname: flow-alpha\ndescription: Alpha skill\n---\n# alpha"],
+      ["_internal", "---\nname: internal\n---\nignored"],
+    ]) {
+      const full = path.join(tmpDir, dir)
+      fs.mkdirSync(full, { recursive: true })
+      fs.writeFileSync(path.join(full, "SKILL.md"), body, "utf8")
+    }
+    fs.mkdirSync(path.join(tmpDir, "empty-dir"), { recursive: true })
 
-const PROJECT_ROOT = path.resolve(import.meta.dirname || __dirname, "..")
-const ASSETS_SKILLS_DIR = path.join(PROJECT_ROOT, "assets", "skills")
-
-describe("setupSkillsDir", () => {
-  it("copies skills to the cabbage skills directory", async () => {
-    const srcDir = path.join(tmpDir, "skills-src")
-    fs.mkdirSync(srcDir, { recursive: true })
-    createSkill(srcDir, "test", "# flow-test\n\nTest skill content.")
-
-    const result = await setupSkillsDir(srcDir)
-
-    expect(result).toContain("cabbage")
-    expect(fs.existsSync(path.join(result, "flow-test", "SKILL.md"))).toBe(true)
-    const content = fs.readFileSync(path.join(result, "flow-test", "SKILL.md"), "utf8")
-    expect(content).toContain("# flow-test")
+    const entries = await loadSkillEntries(tmpDir)
+    expect(entries.map((e) => e.id)).toEqual(["flow-alpha", "flow-beta"])
+    expect(entries[0]).toMatchObject({
+      id: "flow-alpha",
+      name: "flow-alpha",
+      description: "Alpha skill",
+      path: path.join(tmpDir, "flow-alpha"),
+    })
+    expect(entries[0]!.content).toContain("# alpha")
   })
 
-  it("handles empty skills directory", async () => {
-    const srcDir = path.join(tmpDir, "empty-skills")
-    fs.mkdirSync(srcDir, { recursive: true })
-
-    const result = await setupSkillsDir(srcDir)
-    const entries = fs.readdirSync(result)
-    expect(entries.length).toBe(0)
-  })
-
-  it("插件版本变化时重建 skills（升级后内容更新生效）", async () => {
-    const srcDir = path.join(tmpDir, "skills-src")
-    fs.mkdirSync(srcDir, { recursive: true })
-    createSkill(srcDir, "test", "# v1")
-
-    const result = await setupSkillsDir(srcDir, "1.0.0")
-    expect(fs.readFileSync(path.join(result, "flow-test", "SKILL.md"), "utf8")).toContain("# v1")
-
-    // 同版本内容变更：不重建（已安装副本保持，目录按版本隔离不受影响）
-    createSkill(srcDir, "test", "# v1 updated")
-    const same = await setupSkillsDir(srcDir, "1.0.0")
-    expect(same).toBe(result)
-    expect(fs.readFileSync(path.join(result, "flow-test", "SKILL.md"), "utf8")).toContain("# v1")
-
-    // 版本升级：重建，新内容生效（且与旧版本目录互不覆盖）
-    const upgraded = await setupSkillsDir(srcDir, "1.1.0")
-    expect(upgraded).not.toBe(result)
-    expect(fs.readFileSync(path.join(upgraded, "flow-test", "SKILL.md"), "utf8")).toContain("# v1 updated")
-    // 旧版本目录保留（多版本共存不踩踏）
-    expect(fs.readFileSync(path.join(result, "flow-test", "SKILL.md"), "utf8")).toContain("# v1")
+  it("returns empty array for non-existent dir", async () => {
+    expect(await loadSkillEntries(path.join(tmpDir, "missing"))).toEqual([])
   })
 })
 
-describe("flow-tdd Advisory Skill", () => {
-  const CONTRACT_SECTIONS = [
-    "Trigger", "Inputs", "Preconditions", "Procedure",
-    "Outputs", "Failure", "Idempotency", "Prohibited Actions",
-  ]
-
-  const TDD_PROTOCOL_KEYWORDS = [
-    "cycle-start",
-    "red",
-    "green",
-    "abandon-cycle",
-    "final-regression",
-    "final-verification",
-  ]
-
-  function readFlowTddSkill(): string | null {
-    const skillPath = path.join(ASSETS_SKILLS_DIR, "flow-tdd", "SKILL.md")
-    if (!fs.existsSync(skillPath)) return null
-    return fs.readFileSync(skillPath, "utf8")
-  }
-
-  it("flow-tdd SKILL.md has complete 8-section Contract", () => {
-    const content = readFlowTddSkill()
-    expect(content).not.toBeNull()
-    for (const section of CONTRACT_SECTIONS) {
-      const headingRegex = new RegExp(`^### ${section}$`, "m")
-      expect(headingRegex.test(content!)).toBe(true)
-    }
-  })
-
-  it("flow-tdd SKILL.md contains TDD Advisory Protocol keywords", () => {
-    const content = readFlowTddSkill()
-    expect(content).not.toBeNull()
-    for (const keyword of TDD_PROTOCOL_KEYWORDS) {
-      expect(content!).toContain(keyword)
-    }
-  })
-
-  it("flow-tdd SKILL.md contains Advisory Procedure section", () => {
-    const content = readFlowTddSkill()
-    expect(content).not.toBeNull()
-    expect(content!).toMatch(/Advisory Procedure/i)
-  })
-
-  it("flow-tdd SKILL.md does not reference removed tdd_checkpoint runtime", () => {
-    const content = readFlowTddSkill()
-    expect(content).not.toBeNull()
-    expect(content!).not.toContain("tdd_checkpoint")
-    expect(content!).toContain("cycle-start")
-  })
-
-  it("flow-tdd is loaded by setupSkillsDir", async () => {
-    const srcDir = path.join(tmpDir, "skills-src")
-    fs.mkdirSync(srcDir, { recursive: true })
-    // Copy the real flow-tdd skill to temp dir for setupSkillsDir
-    const realSkillDir = path.join(ASSETS_SKILLS_DIR, "flow-tdd")
-    const destDir = path.join(srcDir, "flow-tdd")
-    fs.cpSync(realSkillDir, destDir, { recursive: true })
-
-    const result = await setupSkillsDir(srcDir)
-
-    expect(fs.existsSync(path.join(result, "flow-tdd", "SKILL.md"))).toBe(true)
-    const loaded = fs.readFileSync(path.join(result, "flow-tdd", "SKILL.md"), "utf8")
-    expect(loaded).toContain("# flow-tdd")
-    expect(loaded).toContain("cycle-start")
-  })
-})
-
-describe("skills convergence (R12, §6.2)", () => {
+describe("skills convergence（8 核心 skill，GitHub 单账本 + docs/specs/ 活规格）", () => {
   const EXPECTED_SKILLS = [
-    "flow-setup", "flow-requirements", "flow-design", "flow-tasks",
-    "flow-code", "flow-tdd", "flow-review", "flow-release", "flow-research",
-    "flow-change", "flow-incident", "flow-docs",
+    "flow-setup",
+    "flow-requirements",
+    "flow-design",
+    "flow-tasks",
+    "flow-code",
+    "flow-review",
+    "flow-release",
+    "flow-research",
   ]
 
-  // 已删除的生命周期工具（skill 不得再引用）
-  const REMOVED_TOOLS = ["setup_control", "flow_control", "task_control", "release_control", "tdd_checkpoint"]
+  const REMOVED_TOOLS = [
+    "setup_control",
+    "flow_control",
+    "task_control",
+    "release_control",
+    "tdd_checkpoint",
+    "cabbage({op:",
+    "goal({op:",
+  ]
 
-  function listSkillDirs(): string[] {
-    if (!fs.existsSync(ASSETS_SKILLS_DIR)) return []
-    return fs.readdirSync(ASSETS_SKILLS_DIR, { withFileTypes: true })
-      .filter(d => d.isDirectory())
-      .map(d => d.name)
-  }
-
-  it("exactly 12 skills exist, no flow-handoff / flow-test", () => {
-    const dirs = listSkillDirs()
-    expect(dirs.sort()).toEqual([...EXPECTED_SKILLS].sort())
+  it("exactly 8 core skills exist", () => {
+    const dirs = fs
+      .readdirSync(ASSETS_SKILLS_DIR, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+      .sort()
+    expect(dirs).toEqual([...EXPECTED_SKILLS].sort())
   })
 
-  it("each skill is a pure Prompt flow: no removed kernel tool references, provides runnable commands", () => {
+  it("each skill is a compact single-layer prompt flow with anti-boundary description and runnable block", () => {
     for (const skill of EXPECTED_SKILLS) {
-      const skillPath = path.join(ASSETS_SKILLS_DIR, skill, "SKILL.md")
-      const content = fs.readFileSync(skillPath, "utf8")
+      const content = fs.readFileSync(path.join(ASSETS_SKILLS_DIR, skill, "SKILL.md"), "utf8")
       for (const tool of REMOVED_TOOLS) {
-        expect(content).not.toContain(tool)
+        expect(content, `${skill} must not reference ${tool}`).not.toContain(tool)
       }
-      // 纯 Prompt 流程：包含可直接执行的 gh/git 命令（技术栈无关，不假设 npm）
-      expect(content).toMatch(/```/)
+      expect(content, `${skill} missing code block`).toMatch(/```/)
+      expect(content, `${skill} should not duplicate ## Contract`).not.toMatch(/^## Contract$/m)
+      expect(content, `${skill} description should include negative boundary`).toMatch(/^description:.*不要/m)
     }
   })
 
-  it("flow-code references flow-tdd as the single TDD source", () => {
+  it("flow-code embeds unified behavior TDD protocol keywords", () => {
     const content = fs.readFileSync(path.join(ASSETS_SKILLS_DIR, "flow-code", "SKILL.md"), "utf8")
-    expect(content).toContain("flow-tdd")
+    for (const kw of ["cycle-start", "red", "green", "abandon-cycle", "final-regression", "final-verification"]) {
+      expect(content).toContain(kw)
+    }
   })
 
-  it("Round 2 fusion: single task ledger (GitHub Sub Issues) & living specs (docs/specs/)", () => {
+  it("flow-review covers both dual-axis PR review and Flow acceptance verification modes", () => {
+    const content = fs.readFileSync(path.join(ASSETS_SKILLS_DIR, "flow-review", "SKILL.md"), "utf8")
+    expect(content).toContain("规格轴")
+    expect(content).toContain("规范轴")
+    expect(content).toContain("SATISFIED")
+    expect(content).toContain("references/smell-baseline.md")
+  })
+
+  it("enforces single task ledger (GitHub Sub Issues) & living specs (docs/specs/)", () => {
     const flowTasks = fs.readFileSync(path.join(ASSETS_SKILLS_DIR, "flow-tasks", "SKILL.md"), "utf8")
     expect(flowTasks).not.toContain("docs/dev/tasks/")
-    expect(flowTasks).not.toContain("DAG.md")
     expect(flowTasks).toContain("Sub Issue")
 
     const flowDesign = fs.readFileSync(path.join(ASSETS_SKILLS_DIR, "flow-design", "SKILL.md"), "utf8")
     expect(flowDesign).toContain("docs/specs/")
     expect(flowDesign).not.toContain("docs/dev/specs/")
-
-    const flowDocs = fs.readFileSync(path.join(ASSETS_SKILLS_DIR, "flow-docs", "SKILL.md"), "utf8")
-    expect(flowDocs).toContain("docs/specs/")
-    expect(flowDocs).not.toContain("00-overview/")
-    expect(flowDocs).not.toContain("17-compliance/")
   })
 })

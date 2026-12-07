@@ -1,10 +1,10 @@
 <div align="center">
   <h1>@devcxl/opencode-cabbage</h1>
-  <p>面向 OpenCode v2.3+ 的全流程开发插件 — 融合 OpenSpec 活规格沉淀与 Matt Pocock 工程工作流，原生对接 OpenCode 内置 <code>/goal</code>，纯 TypeScript 零 Python 依赖。</p>
+  <p>面向 OpenCode v2.3+ 的极简全流程开发插件 — 4 核心 Agent、8 精简 Skill、7 个 <code>/flow-*</code> 命令，GitHub Issues 单任务账本 + <code>docs/specs/</code> 活规格，原生复用 <code>/goal</code>。</p>
   <p>
     <a href="https://github.com/devcxl/opencode-cabbage/actions/workflows/ci.yml"><img src="https://github.com/devcxl/opencode-cabbage/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-    <a href="https://github.com/devcxl/opencode-cabbage/actions/workflows/release-draft.yml"><img src="https://github.com/devcxl/opencode-cabbage/actions/workflows/release-draft.yml/badge.svg" alt="Release"></a>
-    <a href="https://github.com/devcxl/opencode-cabbage/actions/workflows/release-publish.yml"><img src="https://github.com/devcxl/opencode-cabbage/actions/workflows/release-publish.yml/badge.svg" alt="Publish to npm"></a>
+    <a href="https://github.com/devcxl/opencode-cabbage/actions/workflows/release-draft.yml"><img src="https://github.com/devcxl/opencode-cabbage/actions/workflows/release-draft.yml/badge.svg?branch=main" alt="Release"></a>
+    <a href="https://github.com/devcxl/opencode-cabbage/actions/workflows/release-publish.yml"><img src="https://github.com/devcxl/opencode-cabbage/actions/workflows/release-publish.yml/badge.svg?branch=main" alt="Publish to npm"></a>
     <a href="https://www.npmjs.com/package/@devcxl/opencode-cabbage"><img src="https://img.shields.io/npm/v/@devcxl/opencode-cabbage" alt="npm version"></a>
     <a href="https://www.npmjs.com/package/@devcxl/opencode-cabbage"><img src="https://img.shields.io/npm/dm/@devcxl/opencode-cabbage" alt="npm downloads"></a>
     <a href="https://devcxl.github.io/opencode-cabbage"><img src="https://github.com/devcxl/opencode-cabbage/actions/workflows/pages.yml/badge.svg?branch=main" alt="GitHub Pages"></a>
@@ -14,9 +14,11 @@
 
 ---
 
-## OpenCode 兼容性
+## 环境要求
 
-> **要求 OpenCode v2（已在 OpenCode v2.3.0 + `@opencode/plugin@^2.3.2` 端到端实测）。** 基于 V2 `Plugin.define` 入口、原生 `opencode.goal` RPC、`experimental.idle` 后台任务感知钩子与域 transform。OpenCode v1 用户请继续使用 `1.x` 版本线。
+- **OpenCode v2.3+**（基于 `@opencode/plugin@^2.3.2`；OpenCode v1 用户请留在 `1.x`）
+- **Node.js >= 24**
+- **`gh` CLI**（已登录 GitHub）
 
 ## 安装
 
@@ -24,32 +26,34 @@
 opencode plugin add @devcxl/opencode-cabbage
 ```
 
-该命令会安装插件并写入全局配置（`plugins: ["@devcxl/opencode-cabbage"]`）。重启 OpenCode 或执行 `opencode reload` 后生效。
+重启 OpenCode 或执行 `opencode reload` 后生效。插件自动注入 **7 个 `/flow-*` 命令**、**8 个 `flow-*` 技能**（直接从包内只读目录加载）和 **4 个核心 Agent**，无额外自定义运行时工具：
 
-插件启动后自动注入 7 个 `/flow-*` 命令（避让 OpenCode v2.3 内置 `/review`、`/goal`、`/init`）、12 个 flow skill、6 个 agent 与纯 TS 版 `cabbage` 变更记录工具：
+- **复用内置 `/goal`**：无人值守连续推进直接使用 OpenCode 原生 `/goal`（`/goal pause|resume|clear`）。插件通过 `opencode.goal` RPC 读取激活状态并注入 bootstrap 与根 `CONTEXT.md`。
+- **保留内置 `/review`**：本地未提交 diff 快看沿用原生 `/review`；双轴 PR 审查、Flow 独立验收与自动合并走 `/flow-review`。
+- **单一任务账本**：只以 GitHub Parent/Sub Issues 记录任务与依赖，不写本地 task Markdown、`DAG.md` 或 `.cabbage/` 变更记录。
+- **统一活规格目录**：系统当前行为语义同步沉淀至 `docs/specs/`（含 `Testing Decisions`），重大决策记入 `docs/adr/`。
 
-- **复用内置 `/goal`**：需要无人值守连续推进时，直接使用 OpenCode 原生 `/goal`（支持 `/goal pause|resume|clear`）。插件通过 `opencode.goal` RPC 与 `experimental.idle` 钩子识别状态并自动注入上下文，不再自建冲突的续接循环。
-- **保留内置 `/review`**：日常快速查看本地未提交改动或分支继续用原生 `/review`；Cabbage 的双轴 PR 审查与自动合并走 `/flow-review`。
+## 命令与技能
 
-## 内置变更记录（纯 TypeScript Cabbage 引擎）
+| 命令 | Skill | 用途 |
+|------|-------|------|
+| `/flow-setup` | `flow-setup` | 探测环境并确认写入根 `AGENTS.md` Project Profile |
+| `/flow-requirements` | `flow-requirements` | 战争迷雾渐进澄清 → PRD（`docs/prd/`）+ GitHub Parent Issue |
+| `/flow-design` | `flow-design` | 活规格（`docs/specs/`）+ `Testing Decisions` + ADR + 合并后语义同步 |
+| `/flow-tasks` | `flow-tasks` | 垂直切片 Task Plan → GitHub Sub Issues |
+| `/flow-code` | `flow-code` | worktree 编码 + 统一行为 TDD（`RED→GREEN`）→ PR |
+| `/flow-review` | `flow-review` | 双轴 PR 审查 + Flow 独立验收 + `--match-head-commit` 合并 |
+| `/flow-release` | `flow-release` | ⚠️ 仅手动：版本提议 → Release PR → tag → GitHub Actions 发布 |
+| *（按需加载）* | `flow-research` | 一手来源调研、反方搜索与置信度评估 → `docs/dev/research/` |
 
-插件内置纯 TS 变更记录与文档校验引擎（`src/cabbage/`），**不再需要 Python 3.10+ 或 PyYAML**：
+## 核心 Agent（4 个）
 
-- **快车道与留痕路径分流**：单 Task 小修、局部重构、文档小改直接走快车道；跨模块或高风险改动（`api`、`database`、`security`、`deployment`）才启用 `.cabbage/changes/<id>/` 进行分阶段验证、合并门禁与 OpenSpec 语义同步。
-- **单一任务账本**：大功能流只认 GitHub Parent/Sub Issues，不再生成或回写本地 task Markdown 与 `DAG.md`。
-- **统一活规格目录**：系统当前行为统一沉淀在 `docs/specs/`（含 `Testing Decisions`），重大决策记入 `docs/adr/`。
-
-## 命令一览
-
-| 命令 | 阶段 | 产出 |
-|------|------|------|
-| `/flow-setup` | 初始化 | `AGENTS.md` Project Profile、环境就绪检查 |
-| `/flow-requirements` | 需求 | PRD → `docs/prd/` + GitHub Parent Issue |
-| `/flow-design` | 设计 | 系统规格（`docs/specs/`）+ `Testing Decisions` + 必要 ADR（`docs/adr/`） |
-| `/flow-tasks` | 任务拆解 | 垂直切片 Task Plan → GitHub Sub Issues（单一任务账本） |
-| `/flow-code` | 编码 | Worktree + 行为 TDD + PR |
-| `/flow-review` | 审查 | 双轴审查（规格轴 + 规范轴）+ 自动合并 |
-| `/flow-release` | ⚠️ 手动发布 | 版本提议 → Release PR → tag push → GitHub Actions 发布 |
+| Agent | 模式 | 权限边界 | 职责 |
+|-------|------|----------|------|
+| `@dev-lifecycle` | `primary` | 全权 `bash` | 场景分诊、阶段门禁、worktree / push / PR / CI / merge |
+| `@architect` | `subagent` | 只读 `git`；仅写 `docs/**` | 活规格、ADR、Design Amendment、DAG 拆解、按需调研 |
+| `@developer` | `subagent` | Profile 测试前缀 + 精确回归命令 + 本地 `git add/commit`；仅写 `.worktree/**` | 技术栈无关 TDD 实现 |
+| `@reviewer` | `subagent` | 只读 `git`/`gh` + Profile 测试/回归命令；`edit: deny` | 双轴 PR 审查与 fresh-context Flow 独立验收 |
 
 ## 快速开始
 
@@ -63,36 +67,29 @@ opencode plugin add @devcxl/opencode-cabbage
 
 ## 架构
 
-```
-src/                          # 纯 TypeScript OpenCode v2.3+ 插件
-├── index.ts                  # 插件入口
-├── plugin.ts                 # 包路径解析
-├── cabbage/                  # 纯 TS 变更记录与活规格校验引擎（零 Python 依赖）
-│   ├── engine.ts             # init/new/impact/verify/gate/validate/sync/archive/adopt
-│   ├── validate.ts           # 标题/占位符/Mermaid 围栏/相对链接与锚点校验
-│   └── workflows.ts          # change/incident 工作流定义与统一文档映射
-├── plugin/                   # 加载器 + 原生钩子 + 内置工具
-│   ├── server.ts             # 主工厂：skills/commands/agents/tools、context 与 experimental.idle 钩子
-│   ├── builtin-goal.ts       # OpenCode v2.3 opencode.goal RPC 读取器与空闲守卫
-│   ├── cabbage-tool.ts       # `cabbage` 工具（agent 门控）
-│   ├── install-dir.ts        # 版本化目录安装
-│   ├── commands.ts           # /flow-* Command 加载器
-│   ├── skills.ts             # Skill 加载器
-│   ├── prompts.ts            # Prompt 加载器
-│   ├── bootstrap.ts          # 启动引导
-│   ├── agents.ts             # Agent 注入与原生权限渲染
-│   ├── shell.ts              # Agent shell 环境隔离
-│   └── prompt-lint.ts        # Prompt 资产一致性检查
-└── kernel/                   # 支撑模块
-    ├── context.ts            # 根 CONTEXT.md 发现/注入
+```text
+src/
+├── index.ts                  # 插件默认导出
+├── plugin.ts                 # Plugin.define 装配与包根解析
+├── plugin/
+│   ├── server.ts             # setup(ctx)：skills/commands/agents transform 与 context 钩子
+│   ├── builtin-goal.ts       # OpenCode v2.3 opencode.goal RPC 读取器
+│   ├── commands.ts           # /flow-* 命令加载器
+│   ├── skills.ts             # 包内只读 skill 加载器
+│   ├── prompts.ts            # 实例级 prompt / bootstrap 加载器（无全局单例）
+│   ├── agents.ts             # Agent 加载与安全收敛的 V2 permissions 渲染器
+│   ├── shell.ts              # 非交互 git shell 环境
+│   └── prompt-lint.ts        # 开发期资产 lint（不打入 npm tarball）
+└── kernel/
+    ├── context.ts            # 根 CONTEXT.md 发现与 mtime 缓存注入
     ├── profile.ts            # AGENTS.md Project Profile 解析
-    └── permission.ts         # 权限匹配语义
+    └── permission.ts         # 最后匹配优先权限匹配纯函数
 
-assets/                       # 运行时资源
+assets/
 ├── commands/                 # 7 个 /flow-* slash command
-├── skills/                   # 12 个 flow-* skill
-├── agents/                   # 6 个 agent 定义
-└── prompts/                  # 引导提示词
+├── skills/                   # 8 个单层精简 skill
+├── agents/                   # 4 个核心 agent
+└── prompts/                  # bootstrap.md
 ```
 
 ## 文档

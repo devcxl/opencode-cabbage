@@ -25,42 +25,87 @@ const VALID_EFFECTS = new Set<string>(["allow", "deny", "ask"])
 /** 规则 resource 中的 Profile 测试命令占位符（注册时按 Profile 渲染） */
 const TEST_COMMAND_PLACEHOLDER = "<profile-test-command>"
 
-/**
- * 渲染 resource 中的 `<profile-test-command>` 占位符为 Profile 测试命令的安全前缀：
- * - 含 `{testPaths}` → 取占位符前的固定前缀 + 空格（`"npm test -- {testPaths}"` → `"npm test -- "`，
- *   配合规则中的 `*` 形成 `"npm test -- *"`，只放行该前缀后的测试参数）
- * - 不含占位符 → 原样返回命令（`"pytest"`，配合 `*` 形成 `"pytest*"`）
- * - 命令为空、或 `{testPaths}` 前无可用的固定前缀 → 返回 null，调用方丢弃该规则
- *   （避免退化为 `*` 放行；杜绝 `"npm*"` 式首 token 权限放大）
- */
-function renderPlaceholder(pattern: string, testCommand: string): string | null {
-  if (!pattern.includes(TEST_COMMAND_PLACEHOLDER)) return pattern
-  const command = testCommand.trim()
-  if (command === "") return null
-  const testPathsIndex = command.indexOf("{testPaths}")
-  const prefix = testPathsIndex >= 0 ? `${command.slice(0, testPathsIndex).trimEnd()} ` : command
-  if (prefix.trim() === "") return null
-  return pattern.replaceAll(TEST_COMMAND_PLACEHOLDER, prefix)
+/** 禁止作为裸单 token 放行的通用 shell / 解释器 / 包管理器（防止权限放大为完整 shell） */
+const UNSAFE_BARE_COMMANDS = new Set([
+  "sh", "bash", "zsh", "fish", "dash", "ksh", "ash", "pwsh", "powershell", "cmd",
+  "sudo", "su", "doas", "env", "eval", "exec", "xargs", "nohup", "timeout",
+  "node", "deno", "python", "python3", "ruby", "perl", "php", "java",
+  "npm", "pnpm", "yarn", "bun", "npx", "pnpx", "uv", "pip", "pip3", "poetry", "cargo", "go", "dotnet", "mvn", "gradle", "make", "docker", "git", "gh",
+])
+
+/** 拒绝含 shell 链式/重定向/命令替换元字符的 Profile 命令 */
+const SHELL_META_RE = /[;&|`$><\r\n]/
+
+function isSafeCommandPrefix(prefix: string): boolean {
+  const trimmed = prefix.trim()
+  if (trimmed === "" || SHELL_META_RE.test(trimmed)) return false
+  const tokens = trimmed.split(/\s+/)
+  if (tokens.length === 1) {
+    const bin = path.basename(tokens[0]!).toLowerCase()
+    if (UNSAFE_BARE_COMMANDS.has(bin)) return false
+  }
+  return true
 }
 
-/** 渲染规则数组中的占位符；渲染为 null 的规则被丢弃 */
-function renderRules(rules: AgentRule[], testCommand: string): AgentRule[] {
+/**
+ * 渲染规则数组中的 `<profile-test-command>` 占位符（#137 权限安全收敛）：
+ * - 含 `{testPaths}` → 取占位符前固定前缀 + 空格 + `*`（`"npm test -- {testPaths}"` → `"npm test -- *"`）
+ * - 不含 `{testPaths}` → 拆为精确匹配与空格边界前缀（`"npm test"` → `"npm test"` + `"npm test *"`，阻断 `"npm test-evil"`）
+ * - 裸单 token 通用 shell/包管理器（如 `"npm"`、`"bash"`）、含 shell 元字符、或空命令 → 丢弃规则
+ * - 可选 `regressionCommand` 若安全且未重复 → 额外放行精确匹配（支持 `final-regression`）
+ */
+function renderRules(rules: AgentRule[], testCommand: string, regressionCommand = ""): AgentRule[] {
+  const command = testCommand.trim()
+  const testPathsIdx = command.indexOf("{testPaths}")
+  const hasPlaceholder = testPathsIdx >= 0
+  const basePrefix = hasPlaceholder ? command.slice(0, testPathsIdx).trimEnd() : command
+  const safeBase = isSafeCommandPrefix(basePrefix) ? basePrefix : null
+
+  const reg = regressionCommand.trim()
+  const safeRegression = !reg.includes("{") && isSafeCommandPrefix(reg) ? reg : null
+
   const rendered: AgentRule[] = []
   for (const rule of rules) {
-    const resource = renderPlaceholder(rule.resource, testCommand)
-    if (resource === null) continue
-    rendered.push(rule.resource === resource ? rule : { ...rule, resource })
+    if (!rule.resource.includes(TEST_COMMAND_PLACEHOLDER)) {
+      rendered.push(rule)
+      continue
+    }
+
+    if (rule.resource === `${TEST_COMMAND_PLACEHOLDER}*` && rule.effect === "allow") {
+      if (safeBase) {
+        if (hasPlaceholder) {
+          rendered.push({ ...rule, resource: `${safeBase} *` })
+        } else {
+          rendered.push({ ...rule, resource: safeBase })
+          rendered.push({ ...rule, resource: `${safeBase} *` })
+        }
+      }
+      if (safeRegression && safeRegression !== safeBase) {
+        rendered.push({ ...rule, resource: safeRegression })
+      }
+      continue
+    }
+
+    if (!safeBase) continue
+    rendered.push({
+      ...rule,
+      resource: rule.resource.replaceAll(TEST_COMMAND_PLACEHOLDER, safeBase),
+    })
   }
   return rendered
 }
 
-/** V2 agent 注册载荷：缺失时新增，已存在则保留用户版本（V1 的 skip-if-exists 语义） */
+/** V2 agent 注册载荷：缺失时新增，已存在则保留用户版本（skip-if-exists 语义） */
 export interface AgentPayload {
   key: string
   fields: Record<string, unknown>
 }
 
-export function buildAgentPayloads(agentsDir: string, testCommand: string): AgentPayload[] {
+export function buildAgentPayloads(
+  agentsDir: string,
+  testCommand: string,
+  regressionCommand = "",
+): AgentPayload[] {
   return loadAgents(agentsDir).map((entry) => ({
     key: entry.key,
     fields: {
@@ -69,7 +114,7 @@ export function buildAgentPayloads(agentsDir: string, testCommand: string): Agen
       ...(entry.mode ? { mode: entry.mode } : {}),
       ...(entry.color ? { color: entry.color } : {}),
       system: entry.prompt,
-      permissions: renderRules(entry.permissions ?? [], testCommand),
+      permissions: renderRules(entry.permissions ?? [], testCommand, regressionCommand),
     },
   }))
 }
@@ -117,27 +162,18 @@ function parseAgentFile(filePath: string): AgentEntry | null {
   }
 }
 
+function loadAgentsFromDir(dir: string): AgentEntry[] {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((entry) => parseAgentFile(path.join(dir, entry.name)))
+    .filter((agent): agent is AgentEntry => agent !== null)
+}
+
 export function loadAgents(agentsDir: string): AgentEntry[] {
-  const result: AgentEntry[] = []
-
-  if (existsSync(agentsDir)) {
-    for (const entry of readdirSync(agentsDir, { withFileTypes: true })) {
-      if (entry.isFile() && entry.name.endsWith(".md")) {
-        const agent = parseAgentFile(path.join(agentsDir, entry.name))
-        if (agent) result.push(agent)
-      }
-    }
-  }
-
-  const teamDir = path.join(agentsDir, "team")
-  if (existsSync(teamDir)) {
-    for (const entry of readdirSync(teamDir, { withFileTypes: true })) {
-      if (entry.isFile() && entry.name.endsWith(".md")) {
-        const agent = parseAgentFile(path.join(teamDir, entry.name))
-        if (agent) result.push(agent)
-      }
-    }
-  }
-
-  return result
+  return [
+    ...loadAgentsFromDir(agentsDir),
+    ...loadAgentsFromDir(path.join(agentsDir, "team")),
+  ]
 }

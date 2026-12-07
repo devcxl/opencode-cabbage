@@ -1,9 +1,5 @@
 import { describe, it, expect, vi } from "vitest"
-import {
-  OPENCODE_GOAL_RPC,
-  createBuiltinGoalReader,
-  handleExperimentalIdle,
-} from "../../src/plugin/builtin-goal.js"
+import { OPENCODE_GOAL_RPC, createBuiltinGoalReader } from "../../src/plugin/builtin-goal.js"
 
 describe("builtin-goal (OpenCode v2.3 opencode.goal RPC)", () => {
   it("exposes the opencode.goal RPC definition matching OpenCode v2.3 schema", () => {
@@ -25,10 +21,8 @@ describe("builtin-goal (OpenCode v2.3 opencode.goal RPC)", () => {
 
     const reader = createBuiltinGoalReader(ctx as never)
     expect(await reader.isGoalActive("s1")).toBe(true)
-    // Cached on second read
     expect(await reader.isGoalActive("s1")).toBe(true)
     expect(getMock).toHaveBeenCalledTimes(1)
-
     expect(await reader.isGoalActive("s2")).toBe(false)
   })
 
@@ -65,30 +59,5 @@ describe("builtin-goal (OpenCode v2.3 opencode.goal RPC)", () => {
 
     const reader = createBuiltinGoalReader(ctx as never)
     expect(await reader.isGoalActive("s1")).toBe(false)
-  })
-
-  it("handleExperimentalIdle skips when background jobs exist or built-in goal is active", async () => {
-    const reader = {
-      isGoalActive: vi.fn(async (id: string) => id === "s-active"),
-    }
-
-    const bg = await handleExperimentalIdle(reader, {
-      sessionID: "s-idle",
-      background: [{ kind: "subagent", sessionID: "s-idle", childSessionID: "c1", agent: "developer", description: "coding" }],
-    })
-    expect(bg).toEqual({ skipped: true, reason: "background-running" })
-    expect(reader.isGoalActive).not.toHaveBeenCalled()
-
-    const active = await handleExperimentalIdle(reader, {
-      sessionID: "s-active",
-      background: [],
-    })
-    expect(active).toEqual({ skipped: true, reason: "builtin-goal-active" })
-
-    const idle = await handleExperimentalIdle(reader, {
-      sessionID: "s-none",
-      background: [],
-    })
-    expect(idle).toEqual({ skipped: false, reason: "idle" })
   })
 })

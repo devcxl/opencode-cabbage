@@ -10,6 +10,7 @@ import { createBuiltinGoalReader } from "./builtin-goal.js"
 import { getContextBlock, CONTEXT_MARKER } from "../kernel/context.js"
 import type { ContextBlock } from "../kernel/context.js"
 import { readProjectProfile } from "../kernel/profile.js"
+import { bashViolationReason } from "../kernel/permission.js"
 import { warnOnce } from "../util/log.js"
 
 type Context = Plugin.Context
@@ -105,6 +106,27 @@ export async function setupCabbage(ctx: Context, packageRoot: string): Promise<(
       })
     }
   })
+
+  // ── permission：运行时的命令边界 ──
+  // 宿主的规则集按前缀匹配，无法拦截 `git status ; rm -rf /` 这类拼接，也无法拦截
+  // `git diff --stat --output=FILE` 这类换了参数位置的写标志。这里在判定结果上补一道。
+  if (typeof ctx.permission?.hook === "function") {
+    await ctx.permission.hook("evaluate", (input) => {
+      if (input.action !== "bash" || input.agent === "dev-lifecycle") return
+      for (const command of input.resources) {
+        const reason = bashViolationReason(command)
+        if (!reason) continue
+        input.effect = "deny"
+        input.message = `${reason}（cabbage 命令边界）`
+        return
+      }
+    })
+  } else {
+    warnOnce(
+      "permission:evaluate",
+      "宿主未提供 permission.evaluate 钩子：命令拼接与参数位置的写文件标志只能靠规则集前缀匹配兜底",
+    )
+  }
 
   // 注册校验：自有 agent 必须全部出现在宿主注册表中
   try {

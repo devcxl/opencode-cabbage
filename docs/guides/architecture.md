@@ -33,7 +33,7 @@
 |------|------|
 | `context.ts` | 根 `CONTEXT.md` 发现、非指令防注入包裹与按 `projectDir` 的 mtime 缓存 |
 | `profile.ts` | 解析根 `AGENTS.md` 中的 `## Project Profile` 区块 |
-| `permission.ts` | 按 action 判定语义的 `PermissionRule` 匹配纯函数（bash = 前缀 + 单命令，其余 = glob；last-match-wins） |
+| `permission.ts` | 校验模型：按 action 判定语义的匹配纯函数与命令边界判定（运行时执行点是 `server.ts` 注册的 `permission.evaluate` 钩子） |
 
 ## 阶段契约与编排
 
@@ -71,6 +71,7 @@ setup → requirements → design → tasks → code → review → release（�
 - **语义由 action 决定**：`bash` 恒为前缀匹配，`edit`/`read`/`skill` 恒为 glob；`*` 是全动作 catch-all。不再用「resource 里有无 `/`」猜语义（那会让路径形式的测试命令被误拒）。
 - **bash 只匹配单条命令**：除 catch-all 外，含 `; & | < >` 反引号 `$(` 换行的命令不匹配任何规则。命令替换在剥离引号前扫描（双引号不屏蔽执行），控制运算符在剥离后扫描（引号内是字面量）。编排器持有 `bash: *` allow，保留组合命令能力。
 - **参数级逃逸只按清单托底**：已证实的 `git diff --output=FILE` 由 architect/developer/reviewer 末尾 deny 规则拦住；其他写副作用参数未穷举。详见 [ADR 0012](/adr/0012-permission-boundary)。
+- **运行时执行点是 `permission.evaluate` 钩子**：宿主的规则集按前缀匹配，拦不住命令拼接与换了位置的写标志，因此插件在判定结果上追加拒绝。`kernel/permission.ts` 只是校验模型，供 lint 与 `verify:permissions` 使用。详见 [ADR 0013](/adr/0013-permission-runtime-hook)。
 - **验证入口**：`npm run verify:permissions`（CI 已接入）对有界命令空间做穷举，越权或误拒报 `NEW` 并退出 1。
 
 ## 依赖关系

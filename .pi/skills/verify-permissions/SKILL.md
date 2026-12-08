@@ -64,13 +64,18 @@ Whether the host splits chained commands before consulting these rules is outsid
 
 Covered code:
 
-- `src/kernel/permission.ts` — `permissionPatternMatches`, `matchPermissionRules`, `matchPermission`
+- `src/kernel/permission.ts` — `permissionPatternMatches`, `matchPermissionRules`, `matchPermission`, `bashViolationReason`
+- `src/plugin/server.ts` — the `permission.evaluate` hook, which is where the boundary actually runs
 - `src/plugin/agents.ts` — `renderRules`, `parsePermissions`, `buildAgentPayloads`, `loadAgents`
 - `assets/agents/dev-lifecycle.md` and `assets/agents/team/{architect,developer,reviewer}.md` — the rule data itself
 
-Last confirmed to describe the code at commit **5ab7dcd**. The check and its `KNOWN` baseline last changed at **935e908**.
+Last confirmed to describe the code at commit **0d81db2**. The check and its `KNOWN` baseline last changed at **d243c0e**.
 
 Move that commit forward only after re-reading the covered files and confirming the checks still describe them. If `renderRules` or `permissionPatternMatches` changed shape, re-derive the gates rather than assuming the old ones still apply; if only rule data changed, rerunning is enough.
+
+## Model versus runtime
+
+This check validates the model in `src/kernel/permission.ts` and the rule assets. Only the rule assets are evaluated by the host on their own. Command chaining and write flags are denied at run time by the `permission.evaluate` hook in `src/plugin/server.ts`, covered by `test/plugin/permission-hook.test.ts`. A change to the model without the hook, or the reverse, is a bug in one of them.
 
 ## What it does not cover
 

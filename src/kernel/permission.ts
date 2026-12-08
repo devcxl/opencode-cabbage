@@ -32,6 +32,23 @@ function isSingleCommand(command: string): boolean {
   return !CONTROL_OPERATOR.test(command.replace(QUOTED_SPAN, ""))
 }
 
+/** 命令中任何位置出现都会写文件的参数：前缀匹配无法表达位置，改在这里扫 token */
+const WRITE_ARGUMENT = /--output(?==|\s|$)/
+
+/**
+ * 一条 bash 命令是否超出子 agent 的只读边界。返回拒绝理由，空表示可以交给规则集判定。
+ * 与规则集无关：无论单条规则怎么写，下面两类命令一律拒绝。
+ */
+export function bashViolationReason(command: string): string | null {
+  if (!isSingleCommand(command)) {
+    return "只允许单条命令：命令含 shell 控制语法（; && || | & > < 反引号 $( ）或换行"
+  }
+  if (WRITE_ARGUMENT.test(command)) {
+    return "只读角色不得使用写文件参数 --output"
+  }
+  return null
+}
+
 /**
  * `action` 缺省按 `bash` 处理（V1 记录式规则集只有命令语义）。
  */

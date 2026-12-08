@@ -52,7 +52,7 @@ setup → requirements → design → tasks → code → review → release（�
 
 | Agent | 模式 | `bash` 权限 | `edit` 权限 | `skill` 权限 |
 |-------|------|-------------|-------------|--------------|
-| `dev-lifecycle` | `primary` | `*` allow | `*` allow（显式声明） | `*` allow（显式声明） |
+| `dev-lifecycle` | `primary` | 不声明（宿主默认） | 不声明（宿主默认） | 不声明（宿主默认） |
 | `architect` | `subagent` | 仅 `git status/diff/log` | 仅 `docs/**` | `flow-design`、`flow-tasks`、`flow-research` |
 | `developer` | `subagent` | Profile 测试前缀 + 精确回归命令 + 只读 `git`/`gh` + `git add/commit/checkout --`（deny `publish*`） | 仅 `.worktree/**` | `flow-code` |
 | `reviewer` | `subagent` | Profile 测试前缀 + 精确回归命令 + 只读 `git`/`gh`/`diff`（deny `publish*`） | `*` deny（严格只读） | `flow-review` |
@@ -71,6 +71,7 @@ setup → requirements → design → tasks → code → review → release（�
 - **语义由 action 决定**：`bash` 恒为前缀匹配，`edit`/`read`/`skill` 恒为 glob；`*` 是全动作 catch-all。不再用「resource 里有无 `/`」猜语义（那会让路径形式的测试命令被误拒）。
 - **bash 只匹配单条命令**：除 catch-all 外，含 `; & | < >` 反引号 `$(` 换行的命令不匹配任何规则。命令替换在剥离引号前扫描（双引号不屏蔽执行），控制运算符在剥离后扫描（引号内是字面量）。编排器持有 `bash: *` allow，保留组合命令能力。
 - **参数级逃逸只按清单托底**：已证实的 `git diff --output=FILE` 由 architect/developer/reviewer 末尾 deny 规则拦住；其他写副作用参数未穷举。详见 [ADR 0012](/adr/0012-permission-boundary)。
+- **primary 不声明权限**：`dev-lifecycle` 刻意省略 `permissions`，完全走宿主默认。列出三类动作反而会收走未列出的动作（如 `read`/`glob`/`grep`/`subagent`），每次触发都弹一次确认。
 - **运行时执行点是 `permission.evaluate` 钩子**：宿主的规则集按前缀匹配，拦不住命令拼接与换了位置的写标志，因此插件在判定结果上追加拒绝。`kernel/permission.ts` 只是校验模型，供 lint 与 `verify:permissions` 使用。详见 [ADR 0013](/adr/0013-permission-runtime-hook)。
 - **验证入口**：`npm run verify:permissions`（CI 已接入）对有界命令空间做穷举，越权或误拒报 `NEW` 并退出 1。
 

@@ -18,17 +18,9 @@ describe("adversarial #6 — permission 匹配语义", () => {
     expect(matchPermission({ "*": "deny", "git status*": "allow" }, "gh pr merge 1")).toBe("deny")
   })
 
-  it("dev-lifecycle 作为 primary 编排器拥有全部 bash 权限", () => {
+  it("dev-lifecycle 不再声明 permissions，权限由宿主默认决定", () => {
     const dev = loadAgents(AGENTS_DIR).find((a) => a.key === "dev-lifecycle")!
-    const bash = rulesOf(dev, "bash")
-    for (const cmd of [
-      "git push origin feat/x",
-      "gh pr create --title x",
-      "gh pr merge 42",
-      "git worktree add .worktree/x",
-    ]) {
-      expect(matchPermissionRules(bash, cmd, "bash"), cmd).toBe("allow")
-    }
+    expect(dev.permissions).toBeUndefined()
   })
 
   it("architect 只读代码、仅可写 docs/**（禁止 assets/** 与源码）", () => {
@@ -107,9 +99,9 @@ describe("adversarial #6 — permission 匹配语义", () => {
     }
   })
 
-  it("编排器保留组合命令能力（catch-all 不受单命令约束）", () => {
-    const dev = rulesOf(loadAgents(AGENTS_DIR).find((a) => a.key === "dev-lifecycle")!, "bash")
-    expect(matchPermissionRules(dev, "git push -u origin feat/x && gh pr create", "bash")).toBe("allow")
+  it("catch-all 规则不受单命令约束", () => {
+    const catchAll = [{ action: "bash", resource: "*", effect: "allow" as const }]
+    expect(matchPermissionRules(catchAll, "git push -u origin feat/x && gh pr create", "bash")).toBe("allow")
   })
 
   it("引号内的控制字符不算命令链（不误拒合法参数）", () => {

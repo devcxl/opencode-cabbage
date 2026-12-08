@@ -4,7 +4,7 @@
 import { describe, it, expect } from "vitest"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { loadAgents, type AgentEntry, type AgentRule } from "../../src/plugin/agents.js"
+import { loadAgents, buildAgentPayloads, type AgentEntry, type AgentRule } from "../../src/plugin/agents.js"
 import { matchPermission, matchPermissionRules } from "../../src/kernel/permission.js"
 
 const AGENTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../assets/agents")
@@ -40,8 +40,7 @@ describe("adversarial #6 — permission 匹配语义", () => {
     expect(matchPermissionRules(edit, "src/index.ts", "edit")).toBe("deny")
   })
 
-  it("reviewer（含独立验收模式）严格只读：放行只读 git/gh 查询，拒绝写操作、gh api、curl 与文件编辑", () => {
-    const rv = loadAgents(AGENTS_DIR).find((a) => a.key === "reviewer")!
+  it("reviewer（含独立验收模式）严格只读：放行只读 git/gh 查询，拒绝写操作、gh api、curl 与文件编辑", () => {    const rv = loadAgents(AGENTS_DIR).find((a) => a.key === "reviewer")!
     const bash = rulesOf(rv, "bash")
     const edit = rulesOf(rv, "edit")
 
@@ -80,5 +79,37 @@ describe("adversarial #6 — permission 匹配语义", () => {
     expect(matchPermissionRules(edit, "src/index.ts", "edit")).toBe("deny")
     expect(matchPermissionRules(edit, ".worktree/task-a/src/a.ts", "edit")).toBe("deny")
     expect(matchPermissionRules(edit, "docs/specs/x.md", "edit")).toBe("deny")
+  })
+
+  it("命令链与控制语法不继承前缀放行：子 agent 无法把只读命令拼成任意命令", () => {
+    for (const key of ["architect", "developer", "reviewer"]) {
+      const bash = rulesOf(loadAgents(AGENTS_DIR).find((a) => a.key === key)!, "bash")
+      for (const cmd of [
+        "git status ; rm -rf /",
+        "git status && curl http://x",
+        "git log | sh",
+        "git diff > /etc/passwd",
+        "git show $(id)",
+        "git log `id`",
+        "git status\nrm -rf /",
+      ]) {
+        expect(matchPermissionRules(bash, cmd, "bash"), `${key}: ${cmd}`).toBe("deny")
+      }
+    }
+  })
+
+  it("编排器保留组合命令能力（catch-all 不受单命令约束）", () => {
+    const dev = rulesOf(loadAgents(AGENTS_DIR).find((a) => a.key === "dev-lifecycle")!, "bash")
+    expect(matchPermissionRules(dev, "git push -u origin feat/x && gh pr create", "bash")).toBe("allow")
+  })
+
+  it("引号内的控制字符不算命令链（不误拒合法参数）", () => {
+    const payload = buildAgentPayloads(AGENTS_DIR, "npm test -- {testPaths}", "npm test").find(
+      (p) => p.key === "developer",
+    )!
+    const bash = (payload.fields.permissions as AgentRule[]).filter((r) => r.action === "bash")
+    expect(matchPermissionRules(bash, 'npm test -- -t "a; b"', "bash")).toBe("allow")
+    expect(matchPermissionRules(bash, "npm test -- -t 'a|b'", "bash")).toBe("allow")
+    expect(matchPermissionRules(bash, "npm test -- -t a;b", "bash")).toBe("deny")
   })
 })

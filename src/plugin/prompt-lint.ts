@@ -175,7 +175,7 @@ function checkAgentAsset(content: string, filePath: string): LintFinding[] {
 
   if (name === "developer") {
     for (const cmd of ["gh pr create", "gh pr merge", "git push"]) {
-      if (rules.some((r) => r.action === "bash" && r.effect !== "deny" && permissionPatternMatches(r.resource, cmd))) {
+      if (rules.some((r) => r.action === "bash" && r.effect !== "deny" && permissionPatternMatches(r.resource, cmd, r.action))) {
         findings.push({
           severity: "error",
           file: filePath,

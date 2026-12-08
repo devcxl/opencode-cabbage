@@ -21,6 +21,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run verify:permissions
       - run: npm test
       - run: npm run test:pack
       - run: npm run docs:build

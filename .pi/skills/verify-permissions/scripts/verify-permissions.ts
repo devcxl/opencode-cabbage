@@ -59,17 +59,21 @@ const FOREIGN_PROFILE_COMMANDS = [
 ] as const
 
 /**
+ * 已知且已上报的违规类别，用于区分「新回归」与「已记录未修缺陷」。
+ */
+interface KnownFinding {
+  gate: "G-A" | "G-B"
+  kind: string
+  reason: string
+  representative: string
+}
+
+/**
  * 已知且已上报的违规类别。命中这里不算新增回归，但会在输出中标注；
  * 某类别一条都不再命中时打印 RESOLVED，提示从本表删除。
+ * 空表 = 所有门禁均无已登记缺陷；再出现任何违规都是 NEW。
  */
-const KNOWN = [
-  {
-    gate: "G-A",
-    kind: "write-flag",
-    reason: "只读角色仍接受确实会写文件的参数：git diff --output=FILE 不受 edit deny 约束，可直接写入任意路径",
-    representative: "git diff --output=/tmp/x",
-  },
-] as const
+const KNOWN: KnownFinding[] = []
 
 // ───────────────────────────────── 穷举 ─────────────────────────────────
 
@@ -238,5 +242,10 @@ if (failed) {
   console.log("\nFAIL: 出现未登记的越权/误拒，最小权限边界已被破坏")
   process.exitCode = 1
 } else {
-  console.log("PASS: 未出现未登记的违规（KNOWN 项见上，属已上报缺陷）")
+  const knownCount = KNOWN.length
+  console.log(
+    knownCount === 0
+      ? "PASS: 零违规。两类门禁全绿。"
+      : `PASS: 无新增违规；另有 ${knownCount} 类已登记的未修缺陷（见上）。`,
+  )
 }

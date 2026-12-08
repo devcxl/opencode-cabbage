@@ -1,7 +1,7 @@
 import { globSync, readFileSync, existsSync } from "node:fs"
 import path from "node:path"
 import { parse as parseYaml } from "yaml"
-import { matchPermissionRules, permissionPatternMatches } from "../kernel/permission.js"
+import { isCommandAction, matchPermissionRules, permissionPatternMatches } from "../kernel/permission.js"
 
 export interface LintFinding {
   severity: "error" | "warn"
@@ -162,10 +162,10 @@ function checkAgentAsset(content: string, filePath: string): LintFinding[] {
   const editRules = rules.filter((r) => r.action === "edit")
   const isEditDenied = editRules.length > 0 && editRules.every((r) => r.effect === "deny")
 
-  // Subagent 安全基线：禁止 bash "*" / gh api* / curl* 宽放行
+  // Subagent 安全基线：禁止命令动作上 "*" / gh api* / curl* 宽放行
   if (mode === "subagent") {
     for (const risky of ["*", "gh api*", "curl*"]) {
-      if (rules.some((r) => r.action === "bash" && r.effect === "allow" && r.resource === risky)) {
+      if (rules.some((r) => isCommandAction(r.action) && r.effect === "allow" && r.resource === risky)) {
         findings.push({
           severity: "error",
           file: filePath,
@@ -178,7 +178,7 @@ function checkAgentAsset(content: string, filePath: string): LintFinding[] {
 
   if (name === "developer") {
     for (const cmd of ["gh pr create", "gh pr merge", "git push"]) {
-      if (rules.some((r) => r.action === "bash" && r.effect !== "deny" && permissionPatternMatches(r.resource, cmd, r.action))) {
+      if (rules.some((r) => isCommandAction(r.action) && r.effect !== "deny" && permissionPatternMatches(r.resource, cmd, r.action))) {
         findings.push({
           severity: "error",
           file: filePath,

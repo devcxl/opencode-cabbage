@@ -25,7 +25,7 @@ describe("permission.evaluate 运行时命令边界", () => {
   const evaluate = (input: Partial<EvaluateInput>): EvaluateInput => {
     const event: EvaluateInput = {
       sessionID: "s1",
-      action: "bash",
+      action: "shell",
       resources: [],
       effect: "allow",
       ...input,

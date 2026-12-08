@@ -35,9 +35,9 @@ describe("buildAgentPayloads — 4 角色资产加载与原生 permissions 装�
   it("developer 与 reviewer 均使用安全前缀测试命令与精确回归命令", () => {
     for (const key of ["developer", "reviewer"]) {
       const rules = payloads.find((p) => p.key === key)!.fields.permissions as AgentRule[]
-      expect(rules, key).toContainEqual({ action: "bash", resource: "npm test -- *", effect: "allow" })
-      expect(rules, key).toContainEqual({ action: "bash", resource: "npm test", effect: "allow" })
-      expect(rules.some((r) => r.action === "bash" && r.resource === "npm*"), key).toBe(false)
+      expect(rules, key).toContainEqual({ action: "shell", resource: "npm test -- *", effect: "allow" })
+      expect(rules, key).toContainEqual({ action: "shell", resource: "npm test", effect: "allow" })
+      expect(rules.some((r) => r.action === "shell" && r.resource === "npm*"), key).toBe(false)
     }
   })
 
@@ -46,7 +46,7 @@ describe("buildAgentPayloads — 4 角色资产加载与原生 permissions 装�
     for (const key of ["developer", "reviewer"]) {
       const rules = emptyPayloads.find((p) => p.key === key)!.fields.permissions as AgentRule[]
       expect(rules.some((r) => r.resource.includes("<profile-test-command>")), key).toBe(false)
-      expect(rules.some((r) => r.action === "bash" && r.resource === "*" && r.effect === "allow"), key).toBe(false)
+      expect(rules.some((r) => r.action === "shell" && r.resource === "*" && r.effect === "allow"), key).toBe(false)
     }
   })
 })
@@ -81,13 +81,13 @@ describe("server agent transform — 装配、零自定义工具与同名遮蔽�
   })
 
   it("developer 注册载荷放行测试与回归命令，拒绝提权命令", () => {
-    const bash = ((harness.agentEditor.get("developer")?.permissions ?? []) as AgentRule[]).filter(
-      (r) => r.action === "bash",
+    const shell = ((harness.agentEditor.get("developer")?.permissions ?? []) as AgentRule[]).filter(
+      (r) => r.action === "shell",
     )
-    expect(matchPermissionRules(bash, "npm test -- test/a.test.ts", "bash")).toBe("allow")
-    expect(matchPermissionRules(bash, "npm test", "bash")).toBe("allow")
+    expect(matchPermissionRules(shell, "npm test -- test/a.test.ts", "shell")).toBe("allow")
+    expect(matchPermissionRules(shell, "npm test", "shell")).toBe("allow")
     for (const cmd of ["npm test-evil", "npm install", "npm run build", "npm publish", "npm exec -- rm -rf /"]) {
-      expect(matchPermissionRules(bash, cmd, "bash"), cmd).toBe("deny")
+      expect(matchPermissionRules(shell, cmd, "shell"), cmd).toBe("deny")
     }
   })
 

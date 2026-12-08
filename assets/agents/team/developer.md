@@ -4,74 +4,106 @@ description: 技术栈无关的实现 agent — 在独立 worktree 内按行为 
 mode: subagent
 color: '#4caf50'
 permissions:
-  - action: bash
+  - action: "*"
+    resource: "*"
+    effect: allow
+  - action: read
+    resource: "*.env"
+    effect: ask
+  - action: read
+    resource: "*.env.*"
+    effect: ask
+  - action: read
+    resource: "*.env.example"
+    effect: allow
+  - action: "*"
     resource: "*"
     effect: deny
-  - action: bash
+  - action: read
+    resource: "*"
+    effect: allow
+  - action: glob
+    resource: "*"
+    effect: allow
+  - action: grep
+    resource: "*"
+    effect: allow
+  - action: webfetch
+    resource: "*"
+    effect: allow
+  - action: websearch
+    resource: "*"
+    effect: allow
+  - action: subagent
+    resource: "*"
+    effect: deny
+  - action: shell
+    resource: "*"
+    effect: deny
+  - action: shell
     resource: "<profile-test-command>*"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git status"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git status *"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git diff"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git diff *"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git log"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git log *"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git show"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git show *"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git rev-parse *"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git ls-files"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git ls-files *"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git checkout -- *"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git add *"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git commit *"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "gh pr view *"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "gh pr diff *"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "gh pr checks *"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "gh issue view *"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "gh run list *"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "<profile-test-command> publish*"
     effect: deny
-  # git diff --output=FILE 绕过 .worktree/** 的 edit 边界（验证器 G-A write-flag）
-  - action: bash
+  - action: shell
     resource: "git diff --output*"
     effect: deny
   - action: edit

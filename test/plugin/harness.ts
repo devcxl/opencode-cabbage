@@ -15,6 +15,7 @@ export interface Harness {
   builtinGoals: Map<string, Record<string, unknown> | null>
   sessionApi: Record<string, ReturnType<typeof vi.fn>>
   sessionHooks: Map<string, (event: Record<string, unknown>) => Promise<void> | void>
+  permissionHooks: Map<string, (input: Record<string, unknown>) => Promise<void> | void>
   skillAdds: Array<Record<string, unknown>>
   commandAdds: Array<Record<string, unknown>>
   toolAdds: Array<Record<string, unknown>>
@@ -41,6 +42,7 @@ export async function makeHarness(tmpDir: string, packageRoot: string, options: 
   const builtinGoals = new Map<string, Record<string, unknown> | null>()
 
   const sessionHooks = new Map<string, (event: Record<string, unknown>) => Promise<void> | void>()
+  const permissionHooks = new Map<string, (input: Record<string, unknown>) => Promise<void> | void>()
   const skillAdds: Array<Record<string, unknown>> = []
   const commandAdds: Array<Record<string, unknown>> = []
   const toolAdds: Array<Record<string, unknown>> = []
@@ -123,8 +125,20 @@ export async function makeHarness(tmpDir: string, packageRoot: string, options: 
     shell: {
       hook: vi.fn(async () => ({ dispose: async () => undefined })),
     },
+    permission: {
+      list: vi.fn(async () => []),
+      get: vi.fn(async () => null),
+      reply: vi.fn(async () => undefined),
+      assert: vi.fn(async () => undefined),
+      hook: vi.fn(
+        async (name: string, callback: (input: Record<string, unknown>) => Promise<void> | void) => {
+          permissionHooks.set(name, callback)
+          return { dispose: async () => undefined }
+        },
+      ),
+    },
   }
 
   const cleanup = await setupCabbage(ctx as never, packageRoot)
-  return { ctx, sessions, builtinGoals, sessionApi, sessionHooks, skillAdds, commandAdds, toolAdds, agentEditor, cleanup }
+  return { ctx, sessions, builtinGoals, sessionApi, sessionHooks, permissionHooks, skillAdds, commandAdds, toolAdds, agentEditor, cleanup }
 }

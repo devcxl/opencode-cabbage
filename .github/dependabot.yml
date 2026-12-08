@@ -5,6 +5,16 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    ignore:
+      # 与 engines.node (>=24) 及 CI Node 24 对齐，防止 TypeScript 放过 Node 25+ 独占 API（#174）
+      - dependency-name: "@types/node"
+        versions: [">=25.0.0"]
+      # vitepress-plugin-mermaid@2.0.17 要求 peer mermaid "10 || 11"（#171）
+      - dependency-name: "mermaid"
+        versions: [">=12.0.0"]
+      # vitepress@1.6.4 强依赖 vite@^5.4.14，vitest >=4 要求 peer vite >=6（#172）
+      - dependency-name: "vitest"
+        versions: [">=4.0.0"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

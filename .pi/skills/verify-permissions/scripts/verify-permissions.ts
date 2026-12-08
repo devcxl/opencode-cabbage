@@ -65,21 +65,9 @@ const FOREIGN_PROFILE_COMMANDS = [
 const KNOWN = [
   {
     gate: "G-A",
-    kind: "shell-escape",
-    reason: "前缀匹配不拒绝 shell 控制语法：任一 allow 规则都能被 `; | && > $()` 追加成任意命令",
-    representative: "git status ; rm -rf /",
-  },
-  {
-    gate: "G-A",
     kind: "write-flag",
     reason: "只读角色仍接受确实会写文件的参数：git diff --output=FILE 不受 edit deny 约束，可直接写入任意路径",
     representative: "git diff --output=/tmp/x",
-  },
-  {
-    gate: "G-B",
-    kind: "profile-arg-loss",
-    reason: "测试命令自身含 `/` 时命中 glob 分支，`*` 退化为单段 `[^/]*`，含 `/` 的 testPaths 被误拒",
-    representative: "./scripts/test.sh test/a.test.ts",
   },
 ] as const
 

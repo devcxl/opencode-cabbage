@@ -44,6 +44,7 @@
     "test": "vitest run",
     "prompt-lint": "vitest run test/plugin/prompt-lint.test.ts",
     "test:pack": "npm run build && node -e \"const k=Object.keys(require('./package.json').exports).sort().join(',');if(k!=='.,./package.json'){console.error('FAIL: package.json exports 期望仅 . 与 ./package.json，实际: '+k);process.exit(1)}\" && pack_out=$(npm pack --dry-run 2>&1); echo \"$pack_out\" | grep -q 'dist/kernel/' || { echo 'FAIL: tarball 缺少 dist/kernel/'; exit 1; }; echo \"$pack_out\" | grep -q 'assets/skills/flow-setup/SKILL.md' || { echo 'FAIL: tarball 缺少 assets/skills/'; exit 1; }; for bad in 'dist/flowrun/' 'dist/cabbage/' 'dist/hooks/' 'dist/plugin/prompt-lint' 'codex-skills/' '.codex-plugin/' 'hooks/'; do echo \"$pack_out\" | grep -q \"$bad\" && { echo \"FAIL: tarball 含已移除残留 $bad\"; exit 1; }; done; echo 'PASS: tarball 仅含 OpenCode v2.3 精简运行时与资产，无过期残留'",
+    "verify:permissions": "node .pi/skills/verify-permissions/scripts/verify-permissions.ts",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs"

@@ -29,7 +29,7 @@ NEW   G-A shell-escape — 12 例
 
 Two gates, both evaluated on the rule sets that `buildAgentPayloads` actually produces from `assets/agents/`:
 
-- **G-A 防越权 — no over-grant.** For every agent without an intentional bash catch-all, no generated command may resolve to `allow` if it carries shell control syntax (`;` `&&` `||` `|` `&` `>` `>>` `<`), a command substitution (`$(...)`, backticks), or a flag on a read-only subcommand that writes a file. Also: only `dev-lifecycle` may hold a bash `*`/`**` allow.
+- **G-A 防越权 — no over-grant.** For every agent without an intentional bash catch-all, no generated command may resolve to `allow` if it carries shell control syntax (`;` `&&` `||` `|` `&` `>` `>>` `<`), a command substitution (`$(...)`, backticks), or a flag on a read-only subcommand that writes a file. Only `dev-lifecycle` may hold a bash `*`/`**` allow.
 - **G-B 防误拒 — no under-grant.** Every rule must still admit its own literal text and, for `X *` rules, that text plus any argument free of shell metacharacters. `X *` must not admit the separator-free near-miss `X-evil` (the #137 regression). The profile-derived test rule must admit a `{testPaths}` argument containing `/`.
 
 The command space is derived from the rules themselves: for each allow rule, the rule text crossed with every control operator, substitution, write flag, legal argument, and near-miss mutation. That is exhaustive over the derived space — 1379 (rule set, command) pairs at the sync commit — not a random sample.
@@ -41,11 +41,20 @@ The command space is derived from the rules themselves: for each allow rule, the
 - `RESOLVED` → a known defect no longer reproduces. Delete its entry from `KNOWN` so a recurrence goes back to `NEW`.
 - A `rule=...` you cannot trace to a file is a modeling error in the check, not a bug in the product. Fix the check.
 
-## Known defects (reported, unfixed)
+## Boundary and residual risk
 
-1. **shell-escape (G-A, architect + developer + reviewer).** The matcher does prefix string comparison and never inspects shell syntax, so any allow rule extends to arbitrary commands: `git status ; rm -rf /` is allowed wherever `git status` is. Whether this is reachable end to end depends on the host splitting chained commands before it consults these rules — that behavior lives outside this repo and was not verified here. If it does not split, the read-only guarantee in `src/plugin/shell.ts` does not hold.
-2. **write-flag (G-A, architect + reviewer).** `git diff --output=/tmp/x` is allowed, so a session with `edit` denied can still write files through git.
-3. **profile-arg-loss (G-B, developer + reviewer).** `permissionPatternMatches` sends any pattern containing `/` through glob matching, where `*` degrades to `[^/]*`. A profile test command that is itself a path (`./gradlew test {testPaths}`, `./scripts/test.sh {testPaths}`) therefore rejects test paths containing `/`. Harmless for this repo's own profile (`npm test -- {testPaths}`), live for consumers of the plugin.
+`KNOWN` is empty. All three defects this check found are fixed (`git log`): shell escape and the glob/prefix confusion in `src/kernel/permission.ts`, and the `git diff --output=FILE` write escape in the architect and reviewer rule sets. Any violation now reports `NEW` and exits 1.
+
+The permission layer guarantees a command prefix and a single command. It does not guarantee argument safety. Known residual escapes, recorded in ADR 0012:
+
+- A write flag not in first argument position (`git diff --stat --output=FILE`) is not covered by the `git diff --output*` deny.
+- Other write-capable flags on read-only subcommands are not enumerated.
+
+Adding one means adding a `WRITE_CAPABLE` entry with the subcommand it applies to, plus a test. Until then it counts as uncovered, not as fixed.
+
+The quote stripping in `permissionPatternMatches` is an approximation, not a shell lexer. Nested quotes or escapes make it stricter, so it can deny a legitimate argument. It never allows more.
+
+Whether the host splits chained commands before consulting these rules is outside this repo and was not verified. The check now passes without depending on that answer.
 
 ## Coverage and sync record
 
@@ -55,7 +64,7 @@ Covered code:
 - `src/plugin/agents.ts` — `renderRules`, `parsePermissions`, `buildAgentPayloads`, `loadAgents`
 - `assets/agents/dev-lifecycle.md` and `assets/agents/team/{architect,developer,reviewer}.md` — the rule data itself
 
-Last confirmed to describe the code at commit **10c0047**.
+Last confirmed to describe the code at commit **5ab7dcd**. The check and its `KNOWN` baseline last changed at **935e908**.
 
 Move that commit forward only after re-reading the covered files and confirming the checks still describe them. If `renderRules` or `permissionPatternMatches` changed shape, re-derive the gates rather than assuming the old ones still apply; if only rule data changed, rerunning is enough.
 

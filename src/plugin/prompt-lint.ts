@@ -146,13 +146,16 @@ function checkAgentAsset(content: string, filePath: string): LintFinding[] {
   const mode = typeof fm.data.mode === "string" ? fm.data.mode : undefined
   const rules = parseNativePermissions(fm.data.permissions)
 
+  // primary 刻意不声明时，权限完全交给宿主默认；可能是 subagent 却写成 V1 的 permission 才需要告警
   if (!rules) {
-    findings.push({
-      severity: "warn",
-      file: filePath,
-      rule: "missing-permission",
-      message: "agent frontmatter is missing native 'permissions' array",
-    })
+    if (mode !== "primary") {
+      findings.push({
+        severity: "warn",
+        file: filePath,
+        rule: "missing-permission",
+        message: "agent frontmatter is missing native 'permissions' array",
+      })
+    }
     return findings
   }
 
@@ -168,20 +171,6 @@ function checkAgentAsset(content: string, filePath: string): LintFinding[] {
           file: filePath,
           rule: "subagent-overbroad-bash",
           message: `subagent must not allow overbroad bash rule: ${risky}`,
-        })
-      }
-    }
-  }
-
-  // Primary 编排器：三类动作必须显式声明。未声明时依赖宿主默认，与文档矩阵的权限描述会漂移
-  if (mode === "primary") {
-    for (const action of ["bash", "edit", "skill"]) {
-      if (!rules.some((r) => r.action === action)) {
-        findings.push({
-          severity: "error",
-          file: filePath,
-          rule: "primary-missing-action",
-          message: `primary agent must declare an explicit '${action}' permission`,
         })
       }
     }

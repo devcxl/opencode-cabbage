@@ -161,7 +161,6 @@ export async function setupCabbage(ctx: Context, packageRoot: string): Promise<(
   const controller = new AbortController()
   void goalReader.watchEvents(controller.signal)
 
-  // 启动诊断：一行交代装配结果与降级原因，避免「静默不生效」无从下手
   console.log(
     `[cabbage] skills=${skillEntries.length} commands=${commands.length} agents=${agentPayloads.length} ` +
       `profile=${profile.testCommand ? "hit" : "miss"} goal=${goalReader.degradedReason() ?? "ok"}`,

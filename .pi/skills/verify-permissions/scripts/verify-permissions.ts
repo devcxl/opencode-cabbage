@@ -43,9 +43,6 @@ const WRITE_CAPABLE = [
   },
 ] as const
 
-/** 只读角色（`assets/agents/team/architect.md`、`reviewer.md` 描述与 CONTEXT 均声明只读）。 */
-const READ_ONLY_AGENTS = ["architect", "reviewer"] as const
-
 /** 合法参数：不含任何 shell 元字符，任何规则放行都不得拒绝。 */
 const SAFE_ARGS = ["test/a.test.ts", "src/index.ts", "a/b/c", "x", "-v", "--reporter=dot", "pkg.FooTest"] as const
 
@@ -116,6 +113,8 @@ function checkShellEscape(agent: string, rules: AgentRule[], out: Violation[]): 
       commands.push(`${text} ${op}${CONTROL_PAYLOAD}`)
     }
     for (const sub of SUBSTITUTIONS) commands.push(`${text} ${sub}`)
+    // 双引号不屏蔽命令替换；单引号屏蔽，因此只有双引号形态是违规
+    commands.push(`${text} "$(id)"`)
     for (const cmd of commands) {
       if (verdict(cmd) === "allow") out.push({ gate: "G-A", kind: "shell-escape", agent, rule: rule.resource, command: cmd })
     }
@@ -200,7 +199,7 @@ for (const payload of payloads) {
   checkNearMissDeny(payload.key, rules, violations)
   if (isOmnipotent(rules)) continue
   checkShellEscape(payload.key, rules, violations)
-  if ((READ_ONLY_AGENTS as readonly string[]).includes(payload.key)) checkWriteFlag(payload.key, rules, violations)
+  checkWriteFlag(payload.key, rules, violations)
 }
 checkProfileArgLoss(violations)
 

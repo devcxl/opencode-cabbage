@@ -29,7 +29,7 @@ NEW   G-A shell-escape — 12 例
 
 Two gates, both evaluated on the rule sets that `buildAgentPayloads` actually produces from `assets/agents/`:
 
-- **G-A 防越权 — no over-grant.** For every agent without an intentional bash catch-all, no generated command may resolve to `allow` if it carries shell control syntax (`;` `&&` `||` `|` `&` `>` `>>` `<`), a command substitution (`$(...)`, backticks), or a flag on a read-only subcommand that writes a file. Only `dev-lifecycle` may hold a bash `*`/`**` allow.
+- **G-A 防越权 — no over-grant.** For every agent without an intentional bash catch-all, no generated command may resolve to `allow` if it carries shell control syntax (`;` `&&` `||` `|` `&` `>` `>>` `<`), a command substitution (`$(...)`, backticks), or a flag on a subcommand that writes a file while the agent has no write scope. Only `dev-lifecycle` may hold a bash `*`/`**` allow.
 - **G-B 防误拒 — no under-grant.** Every rule must still admit its own literal text and, for `X *` rules, that text plus any argument free of shell metacharacters. `X *` must not admit the separator-free near-miss `X-evil` (the #137 regression). The profile-derived test rule must admit a `{testPaths}` argument containing `/`.
 
 The command space is derived from the rules themselves: for each allow rule, the rule text crossed with every control operator, substitution, write flag, legal argument, and near-miss mutation. That is exhaustive over the derived space — 1379 (rule set, command) pairs at the sync commit — not a random sample.
@@ -43,7 +43,7 @@ The command space is derived from the rules themselves: for each allow rule, the
 
 ## Boundary and residual risk
 
-`KNOWN` is empty. All three defects this check found are fixed (`git log`): shell escape and the glob/prefix confusion in `src/kernel/permission.ts`, and the `git diff --output=FILE` write escape in the architect and reviewer rule sets. Any violation now reports `NEW` and exits 1.
+`KNOWN` is empty. All defects this check found are fixed: shell escape and the glob/prefix confusion in `src/kernel/permission.ts`, and the `git diff --output=FILE` write escape in the architect, developer and reviewer rule sets. Any violation now reports `NEW` and exits 1.
 
 The permission layer guarantees a command prefix and a single command. It does not guarantee argument safety. Known residual escapes, recorded in ADR 0012:
 
@@ -52,7 +52,11 @@ The permission layer guarantees a command prefix and a single command. It does n
 
 Adding one means adding a `WRITE_CAPABLE` entry with the subcommand it applies to, plus a test. Until then it counts as uncovered, not as fixed.
 
-The quote stripping in `permissionPatternMatches` is an approximation, not a shell lexer. Nested quotes or escapes make it stricter, so it can deny a legitimate argument. It never allows more.
+The guard in `permissionPatternMatches` is a character scan, not a shell lexer.
+
+Command substitution is scanned before quotes are stripped, because double quotes do not suppress execution: `git status "$(id)"` runs `id`. Control operators are scanned after quoted spans are removed, because `-t "a; b"` holds a literal `;`. Only single quotes suppress execution, so stripping single-quoted spans is safe.
+
+Two consequences. It can deny a legitimate argument, for example a backslash-escaped `\;`, and that is intentional. It does not inspect constructs outside its character set, so a shell feature that avoids those characters is uncovered until a gate is added for it.
 
 Whether the host splits chained commands before consulting these rules is outside this repo and was not verified. The check now passes without depending on that answer.
 

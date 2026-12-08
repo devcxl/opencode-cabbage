@@ -3,7 +3,6 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { createBuiltinGoalReader } from "../../src/plugin/builtin-goal.js"
 import { resetWarnOnce } from "../../src/util/log.js"
 
-/** 收集 console.warn，返回按出现顺序的消息 */
 function captureWarn() {
   const calls: string[] = []
   const spy = vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => {

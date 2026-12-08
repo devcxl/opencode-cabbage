@@ -40,7 +40,8 @@ describe("adversarial #6 — permission 匹配语义", () => {
     expect(matchPermissionRules(edit, "src/index.ts", "edit")).toBe("deny")
   })
 
-  it("reviewer（含独立验收模式）严格只读：放行只读 git/gh 查询，拒绝写操作、gh api、curl 与文件编辑", () => {    const rv = loadAgents(AGENTS_DIR).find((a) => a.key === "reviewer")!
+  it("reviewer（含独立验收模式）严格只读：放行只读 git/gh 查询，拒绝写操作、gh api、curl 与文件编辑", () => {
+    const rv = loadAgents(AGENTS_DIR).find((a) => a.key === "reviewer")!
     const bash = rulesOf(rv, "bash")
     const edit = rulesOf(rv, "edit")
 
@@ -95,6 +96,14 @@ describe("adversarial #6 — permission 匹配语义", () => {
       ]) {
         expect(matchPermissionRules(bash, cmd, "bash"), `${key}: ${cmd}`).toBe("deny")
       }
+    }
+  })
+
+  it("双引号不屏蔽命令替换：\"$(id)\" 形式的替换同样被拒", () => {
+    for (const key of ["architect", "developer", "reviewer"]) {
+      const bash = rulesOf(loadAgents(AGENTS_DIR).find((a) => a.key === key)!, "bash")
+      expect(matchPermissionRules(bash, 'git status "$(id)"', "bash"), key).toBe("deny")
+      expect(matchPermissionRules(bash, "git log '$(id)'", "bash"), key).toBe("allow")
     }
   })
 

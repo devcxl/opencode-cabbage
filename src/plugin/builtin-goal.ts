@@ -113,7 +113,6 @@ export function createBuiltinGoalReader(ctx: Partial<RpcCapableContext>): Builti
           }
         }
       } catch (err) {
-        // 主动 abort 是正常收尾，不算降级
         if (signal.aborted) return
         degrade("events-unavailable", `opencode.goal 事件流中断：${(err as Error | null)?.message ?? err}`)
       }

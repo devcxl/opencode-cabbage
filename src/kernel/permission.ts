@@ -1,12 +1,4 @@
-/**
- * OpenCode permission 匹配纯函数（spec §7.2）。
- *
- * 语义由 action 决定，不从 pattern 形状反推：
- * - `bash`：命令规则。`*` 全匹配、`前缀*` 前缀匹配、其余精确匹配；只接受单条命令
- * - 其他 action（`edit`/`read`/`skill`）：路径或标识规则。`**` 跨 `/`，`*` 不跨 `/`
- *
- * 最后匹配优先：后声明的规则覆盖先声明的同命中规则。
- */
+/** 语义由 action 决定，不从 pattern 形状反推。 */
 
 export type PermissionAction = "allow" | "deny" | "ask"
 
@@ -17,20 +9,18 @@ export interface PermissionRuleLike {
   effect: string
 }
 
-/** 非 bash 规则的 glob matcher：`**` 跨路径段，`*` 单段（对齐引擎 edit/read 语义） */
+/** 对齐宿主机 edit/read 引擎的 glob 语义：`**` 跨路径段，`*` 单段 */
 function globPatternMatches(pattern: string, value: string): boolean {
   const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&")
   const regex = new RegExp(`^${escaped.replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\u0000/g, ".*")}$`)
   return regex.test(value)
 }
 
-/** shell 控制语法：出现任一即代表「不只是一条命令」 */
-const CONTROL_SYNTAX = /[;&|<>`\n\r]|\$\(/
-
-/** 剥掉单/双引号包裹的片段，避免把 `-t "a; b"` 误判为命令链。是近似处理，不是完整 shell 词法 */
-function stripQuoted(input: string): string {
-  return input.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, "")
-}
+/** 命令替换在双引号内仍会执行，只有单引号能屏蔽 */
+const SUBSTITUTION = /\$\(|`/
+const SINGLE_QUOTED = /'(?:[^'\\]|\\.)*'/g
+const QUOTED_SPAN = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g
+const CONTROL_OPERATOR = /[;&|<>]|\n|\r/
 
 /**
  * bash 规则只匹配单条命令。
@@ -38,11 +28,11 @@ function stripQuoted(input: string): string {
  * 这里在匹配入口 fail-closed：除 catch-all `*` 外，含控制语法的命令不匹配任何规则。
  */
 function isSingleCommand(command: string): boolean {
-  return !CONTROL_SYNTAX.test(stripQuoted(command))
+  if (SUBSTITUTION.test(command.replace(SINGLE_QUOTED, ""))) return false
+  return !CONTROL_OPERATOR.test(command.replace(QUOTED_SPAN, ""))
 }
 
 /**
- * pattern 是否命中 value。
  * `action` 缺省按 `bash` 处理（V1 记录式规则集只有命令语义）。
  */
 export function permissionPatternMatches(pattern: string, value: string, action = "bash"): boolean {

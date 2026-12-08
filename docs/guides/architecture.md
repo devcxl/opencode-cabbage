@@ -69,8 +69,8 @@ setup → requirements → design → tasks → code → review → release（�
 ### 匹配语义与已知边界
 
 - **语义由 action 决定**：`bash` 恒为前缀匹配，`edit`/`read`/`skill` 恒为 glob；`*` 是全动作 catch-all。不再用「resource 里有无 `/`」猜语义（那会让路径形式的测试命令被误拒）。
-- **bash 只匹配单条命令**：除 catch-all 外，含 `; & | < >` 反引号 `$(` 换行的命令不匹配任何规则，引号内片段先剥离。编排器持有 `bash: *` allow，保留组合命令能力。
-- **参数级逃逸只按清单托底**：已证实的 `git diff --output=FILE` 由末尾 deny 规则拦住；其他写副作用参数未穷举。详见 [ADR 0012](/adr/0012-permission-boundary)。
+- **bash 只匹配单条命令**：除 catch-all 外，含 `; & | < >` 反引号 `$(` 换行的命令不匹配任何规则。命令替换在剥离引号前扫描（双引号不屏蔽执行），控制运算符在剥离后扫描（引号内是字面量）。编排器持有 `bash: *` allow，保留组合命令能力。
+- **参数级逃逸只按清单托底**：已证实的 `git diff --output=FILE` 由 architect/developer/reviewer 末尾 deny 规则拦住；其他写副作用参数未穷举。详见 [ADR 0012](/adr/0012-permission-boundary)。
 - **验证入口**：`npm run verify:permissions`（CI 已接入）对有界命令空间做穷举，越权或误拒报 `NEW` 并退出 1。
 
 ## 依赖关系

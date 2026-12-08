@@ -17,9 +17,9 @@
 ## 决策
 
 - **语义由 action 决定，不由 pattern 内容推断。** `bash` 恒为前缀语义；`edit`/`read`/`skill` 恒为 glob。`*` 保持全动作 catch-all。
-- **bash 规则只匹配单条命令。** 匹配入口 fail-closed：除 catch-all `*` 外，含 `; & | < > \` $ ( 换行` 的命令不匹配任何规则。先剥离单双引号片段，避免误拒 `-t "a; b"` 这类合法参数。
+- **bash 规则只匹配单条命令。** 匹配入口 fail-closed：除 catch-all `*` 外，含 `; & | < >` 反引号 `$(` 换行的命令不匹配任何规则。检测分两步：命令替换在剥离引号**之前**扫描，因为双引号不屏蔽执行（`git status "$(id)"` 会执行 `id`）；控制运算符在剥离引号**之后**扫描，因为 `-t "a; b"` 里的 `;` 是字面量。只有单引号屏蔽执行，因此剥离单引号是安全的。
 - **编排器保留组合命令能力。** `dev-lifecycle` 持有 `bash: *` allow，不受单命令约束，否则 `cd x && npm test` 这类正常编排会失效。
-- **参数级逃逸按清单止血，不做通用 argv 规约。** 已证实的一类（`git diff --output`）在 architect 与 reviewer 规则集末尾追加 deny，靠 last-match-wins 覆盖前序 allow。
+- **参数级逃逸按清单止血，不做通用 argv 规约。** 已证实的一类（`git diff --output`）在 architect、developer、reviewer 规则集末尾追加 deny，靠 last-match-wins 覆盖前序 allow。developer 也需要，因为它虽有 `git diff *` allow，却只能在 `.worktree/**` 内写文件。
 - **权限声明必须显式。** `mode: primary` 的 agent 必须声明 `bash`/`edit`/`skill` 三类动作，由 `prompt-lint` 的 `primary-missing-action` 在 CI 拦截。
 
 ## 边界（本次明示）
@@ -31,7 +31,7 @@
 
 新增一类须同时补验证器 `WRITE_CAPABLE` 条目与对抗用例，否则视为未覆盖而非已修复。
 
-`permissionPatternMatches` 的引号剥离是近似处理，不是完整 shell 词法分析。遇到嵌套引号或转义时偏保守（拒绝），失败方向安全，但可能拒绝含复杂引号的合法参数。
+`permissionPatternMatches` 做的是字符扫描，不是 shell 词法分析。它只能拒绝被扫描的字符集，集合之外的构造不被检查。反斜杠转义的 `\;` 会被当成控制符而拒绝，属有意保守。命令替换的检测覆盖单引号之外的所有位置，包括双引号内的嵌套情况；未闭合引号不构成逃逸，因为其中的控制符本就被 shell 视为字面量。
 
 ## 备选方案
 

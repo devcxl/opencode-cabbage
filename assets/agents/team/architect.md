@@ -25,6 +25,10 @@ permissions:
   - action: bash
     resource: "git log *"
     effect: allow
+  # git diff --output=FILE 直接写文件，绕过 edit deny（验证器 G-A write-flag）
+  - action: bash
+    resource: "git diff --output*"
+    effect: deny
   - action: edit
     resource: "*"
     effect: deny

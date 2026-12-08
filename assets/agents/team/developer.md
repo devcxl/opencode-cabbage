@@ -70,6 +70,10 @@ permissions:
   - action: bash
     resource: "<profile-test-command> publish*"
     effect: deny
+  # git diff --output=FILE 绕过 .worktree/** 的 edit 边界（验证器 G-A write-flag）
+  - action: bash
+    resource: "git diff --output*"
+    effect: deny
   - action: edit
     resource: "*"
     effect: deny

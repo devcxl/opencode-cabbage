@@ -109,6 +109,22 @@ body
     })
   })
 
+  it("拦截 primary 未声明 bash/edit/skill 中的任一动作", () => {
+    withTempAssets((tmp) => {
+      fs.mkdirSync(path.join(tmp, "assets", "agents"), { recursive: true })
+      fs.writeFileSync(
+        path.join(tmp, "assets", "agents", "orchestrator.md"),
+        "---\nname: orchestrator\nmode: primary\npermissions:\n  - action: bash\n    resource: \"*\"\n    effect: allow\n---\nbody\n",
+        "utf8",
+      )
+      const findings = lintAll(tmp).findings.filter((f) => f.rule === "primary-missing-action")
+      expect(findings.map((f) => f.message)).toEqual([
+        "primary agent must declare an explicit 'edit' permission",
+        "primary agent must declare an explicit 'skill' permission",
+      ])
+    })
+  })
+
   it("拦截已移除资产/工具残留与断链 references", () => {
     withTempAssets((tmp) => {
       const dir = path.join(tmp, "assets", "skills", "flow-code")

@@ -1,10 +1,4 @@
-/**
- * OpenCode permission 匹配纯函数（spec §7.2）。
- *
- * 语义与 OpenCode 当前实现对齐：
- * - bash 模式规则：pattern 支持 `*` 通配（`*` 兜底、`cmd*` 前缀匹配）
- * - 最后匹配优先：后声明的规则覆盖先声明的同命中规则
- */
+/** 语义由 action 决定，不从 pattern 形状反推。 */
 
 export type PermissionAction = "allow" | "deny" | "ask"
 
@@ -15,19 +9,38 @@ export interface PermissionRuleLike {
   effect: string
 }
 
-/** 含 `**` 的 pattern 按 glob 语义匹配（`**` 跨目录、`*` 单段，对齐引擎 edit/read 路径规则） */
+/** 对齐宿主机 edit/read 引擎的 glob 语义：`**` 跨路径段，`*` 单段 */
 function globPatternMatches(pattern: string, value: string): boolean {
   const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&")
   const regex = new RegExp(`^${escaped.replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\u0000/g, ".*")}$`)
   return regex.test(value)
 }
 
-/** pattern 是否命中 command：含 `/` 的路径规则走 glob（`**` 跨目录、`*` 单段，对齐引擎 edit/read 语义）；否则 bash 规则：`*` 全匹配、`前缀*` 前缀匹配、无通配精确匹配 */
-export function permissionPatternMatches(pattern: string, command: string): boolean {
-  if (pattern.includes("/")) return globPatternMatches(pattern, command)
+/** 命令替换在双引号内仍会执行，只有单引号能屏蔽 */
+const SUBSTITUTION = /\$\(|`/
+const SINGLE_QUOTED = /'(?:[^'\\]|\\.)*'/g
+const QUOTED_SPAN = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g
+const CONTROL_OPERATOR = /[;&|<>]|\n|\r/
+
+/**
+ * bash 规则只匹配单条命令。
+ * 前缀匹配无法区分参数与控制语法，`git status ; rm -rf /` 会命中 `git status *`；
+ * 这里在匹配入口 fail-closed：除 catch-all `*` 外，含控制语法的命令不匹配任何规则。
+ */
+function isSingleCommand(command: string): boolean {
+  if (SUBSTITUTION.test(command.replace(SINGLE_QUOTED, ""))) return false
+  return !CONTROL_OPERATOR.test(command.replace(QUOTED_SPAN, ""))
+}
+
+/**
+ * `action` 缺省按 `bash` 处理（V1 记录式规则集只有命令语义）。
+ */
+export function permissionPatternMatches(pattern: string, value: string, action = "bash"): boolean {
   if (pattern === "*") return true
-  if (pattern.endsWith("*")) return command.startsWith(pattern.slice(0, -1))
-  return command === pattern
+  if (action !== "bash") return globPatternMatches(pattern, value)
+  if (!isSingleCommand(value)) return false
+  if (pattern.endsWith("*")) return value.startsWith(pattern.slice(0, -1))
+  return value === pattern
 }
 
 /**
@@ -54,10 +67,11 @@ export function matchPermissionRules(
   value: string,
   action?: string,
 ): PermissionAction {
+  const semantics = action ?? "bash"
   let result: PermissionAction = "ask"
   for (const rule of rules) {
     if (action !== undefined && rule.action !== action) continue
-    if (!permissionPatternMatches(rule.resource, value)) continue
+    if (!permissionPatternMatches(rule.resource, value, semantics)) continue
     result = rule.effect === "allow" ? "allow" : rule.effect === "deny" ? "deny" : "ask"
   }
   return result

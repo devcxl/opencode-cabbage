@@ -10,6 +10,7 @@ import { createBuiltinGoalReader } from "./builtin-goal.js"
 import { getContextBlock, CONTEXT_MARKER } from "../kernel/context.js"
 import type { ContextBlock } from "../kernel/context.js"
 import { readProjectProfile } from "../kernel/profile.js"
+import { warnOnce } from "../util/log.js"
 
 type Context = Plugin.Context
 
@@ -135,7 +136,11 @@ export async function setupCabbage(ctx: Context, packageRoot: string): Promise<(
       if (!isGoalOrOrchestrator && !isSubAgent) {
         isGoalOrOrchestrator = session?.agent === "dev-lifecycle" || await goalReader.isGoalActive(event.sessionID)
       }
-    } catch {
+    } catch (err) {
+      warnOnce(
+        `context:session-get:${event.sessionID}`,
+        `session.get 失败，本会话不注入工作流上下文：${(err as Error | null)?.message ?? err}`,
+      )
       return
     }
     const contextBlock = await getContextBlock(projectDir)
@@ -155,6 +160,11 @@ export async function setupCabbage(ctx: Context, packageRoot: string): Promise<(
   // ── 订阅内置 opencode.goal 状态变更事件，实时更新缓存 ──
   const controller = new AbortController()
   void goalReader.watchEvents(controller.signal)
+
+  console.log(
+    `[cabbage] skills=${skillEntries.length} commands=${commands.length} agents=${agentPayloads.length} ` +
+      `profile=${profile.testCommand ? "hit" : "miss"} goal=${goalReader.degradedReason() ?? "ok"}`,
+  )
 
   return () => {
     controller.abort()

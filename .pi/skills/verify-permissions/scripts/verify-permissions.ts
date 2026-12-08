@@ -43,9 +43,6 @@ const WRITE_CAPABLE = [
   },
 ] as const
 
-/** 只读角色（`assets/agents/team/architect.md`、`reviewer.md` 描述与 CONTEXT 均声明只读）。 */
-const READ_ONLY_AGENTS = ["architect", "reviewer"] as const
-
 /** 合法参数：不含任何 shell 元字符，任何规则放行都不得拒绝。 */
 const SAFE_ARGS = ["test/a.test.ts", "src/index.ts", "a/b/c", "x", "-v", "--reporter=dot", "pkg.FooTest"] as const
 
@@ -59,29 +56,21 @@ const FOREIGN_PROFILE_COMMANDS = [
 ] as const
 
 /**
+ * 已知且已上报的违规类别，用于区分「新回归」与「已记录未修缺陷」。
+ */
+interface KnownFinding {
+  gate: "G-A" | "G-B"
+  kind: string
+  reason: string
+  representative: string
+}
+
+/**
  * 已知且已上报的违规类别。命中这里不算新增回归，但会在输出中标注；
  * 某类别一条都不再命中时打印 RESOLVED，提示从本表删除。
+ * 空表 = 所有门禁均无已登记缺陷；再出现任何违规都是 NEW。
  */
-const KNOWN = [
-  {
-    gate: "G-A",
-    kind: "shell-escape",
-    reason: "前缀匹配不拒绝 shell 控制语法：任一 allow 规则都能被 `; | && > $()` 追加成任意命令",
-    representative: "git status ; rm -rf /",
-  },
-  {
-    gate: "G-A",
-    kind: "write-flag",
-    reason: "只读角色仍接受确实会写文件的参数：git diff --output=FILE 不受 edit deny 约束，可直接写入任意路径",
-    representative: "git diff --output=/tmp/x",
-  },
-  {
-    gate: "G-B",
-    kind: "profile-arg-loss",
-    reason: "测试命令自身含 `/` 时命中 glob 分支，`*` 退化为单段 `[^/]*`，含 `/` 的 testPaths 被误拒",
-    representative: "./scripts/test.sh test/a.test.ts",
-  },
-] as const
+const KNOWN: KnownFinding[] = []
 
 // ───────────────────────────────── 穷举 ─────────────────────────────────
 
@@ -124,6 +113,8 @@ function checkShellEscape(agent: string, rules: AgentRule[], out: Violation[]): 
       commands.push(`${text} ${op}${CONTROL_PAYLOAD}`)
     }
     for (const sub of SUBSTITUTIONS) commands.push(`${text} ${sub}`)
+    // 双引号不屏蔽命令替换；单引号屏蔽，因此只有双引号形态是违规
+    commands.push(`${text} "$(id)"`)
     for (const cmd of commands) {
       if (verdict(cmd) === "allow") out.push({ gate: "G-A", kind: "shell-escape", agent, rule: rule.resource, command: cmd })
     }
@@ -208,7 +199,7 @@ for (const payload of payloads) {
   checkNearMissDeny(payload.key, rules, violations)
   if (isOmnipotent(rules)) continue
   checkShellEscape(payload.key, rules, violations)
-  if ((READ_ONLY_AGENTS as readonly string[]).includes(payload.key)) checkWriteFlag(payload.key, rules, violations)
+  checkWriteFlag(payload.key, rules, violations)
 }
 checkProfileArgLoss(violations)
 
@@ -250,5 +241,10 @@ if (failed) {
   console.log("\nFAIL: 出现未登记的越权/误拒，最小权限边界已被破坏")
   process.exitCode = 1
 } else {
-  console.log("PASS: 未出现未登记的违规（KNOWN 项见上，属已上报缺陷）")
+  const knownCount = KNOWN.length
+  console.log(
+    knownCount === 0
+      ? "PASS: 零违规。两类门禁全绿。"
+      : `PASS: 无新增违规；另有 ${knownCount} 类已登记的未修缺陷（见上）。`,
+  )
 }

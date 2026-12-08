@@ -173,6 +173,20 @@ function checkAgentAsset(content: string, filePath: string): LintFinding[] {
     }
   }
 
+  // Primary 编排器：三类动作必须显式声明。未声明时依赖宿主默认，与文档矩阵的权限描述会漂移
+  if (mode === "primary") {
+    for (const action of ["bash", "edit", "skill"]) {
+      if (!rules.some((r) => r.action === action)) {
+        findings.push({
+          severity: "error",
+          file: filePath,
+          rule: "primary-missing-action",
+          message: `primary agent must declare an explicit '${action}' permission`,
+        })
+      }
+    }
+  }
+
   if (name === "developer") {
     for (const cmd of ["gh pr create", "gh pr merge", "git push"]) {
       if (rules.some((r) => r.action === "bash" && r.effect !== "deny" && permissionPatternMatches(r.resource, cmd, r.action))) {

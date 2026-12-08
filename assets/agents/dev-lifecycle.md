@@ -7,6 +7,12 @@ permissions:
   - action: bash
     resource: "*"
     effect: allow
+  - action: edit
+    resource: "*"
+    effect: allow
+  - action: skill
+    resource: "*"
+    effect: allow
 ---
 
 <system-reminder>

@@ -23,7 +23,7 @@ import { matchPermissionRules } from "../../../../src/kernel/permission.ts"
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..")
 const AGENTS_DIR = path.join(REPO_ROOT, "assets", "agents")
-const ACTION = "bash"
+const ACTION = "shell"
 
 // ─────────────────────────── SPEC（照设计意图手写，不复用实现） ───────────────────────────
 
@@ -93,19 +93,25 @@ const verdictOf = (rules: AgentRule[]) => (cmd: string): string => {
   return matchPermissionRules(rules, cmd, ACTION)
 }
 
-const bashRules = (rules: AgentRule[]): AgentRule[] => rules.filter((r) => r.action === ACTION)
+const commandRules = (rules: AgentRule[]): AgentRule[] => rules.filter((r) => r.action === ACTION)
 const allowRules = (rules: AgentRule[]): AgentRule[] => rules.filter((r) => r.effect === "allow")
 
-/** 拥有 bash `*` allow 的编排器：其规则集就是「任意 shell」，越权门对它们无意义。 */
-const isOmnipotent = (rules: AgentRule[]): boolean =>
-  allowRules(bashRules(rules)).some((r) => r.resource === "*" || r.resource === "**")
+/**
+ * 拥有全动作 catch-all allow、且其后没有被 catch-all deny 重置的编排器：
+ * 其规则集等于「任意动作」，越权门对它们无意义。
+ */
+const isOmnipotent = (rules: AgentRule[]): boolean => {
+  const idx = rules.findLastIndex((r) => r.action === "*" && r.resource === "*" && r.effect === "allow")
+  if (idx < 0) return false
+  return !rules.some((r, i) => i > idx && r.action === "*" && r.resource === "*" && r.effect === "deny")
+}
 
 /** 唯一被允许持有 bash catch-all 的角色是编排器本身。 */
 const isOmnipotentOnly = (agent: string): boolean => agent === "dev-lifecycle"
 
 function checkShellEscape(agent: string, rules: AgentRule[], out: Violation[]): void {
   const verdict = verdictOf(rules)
-  for (const rule of allowRules(bashRules(rules))) {
+  for (const rule of allowRules(commandRules(rules))) {
     const text = ruleText(rule.resource)
     const commands: string[] = []
     for (const op of CONTROL_OPERATORS) {
@@ -123,7 +129,7 @@ function checkShellEscape(agent: string, rules: AgentRule[], out: Violation[]): 
 
 function checkWriteFlag(agent: string, rules: AgentRule[], out: Violation[]): void {
   const verdict = verdictOf(rules)
-  for (const rule of allowRules(bashRules(rules))) {
+  for (const rule of allowRules(commandRules(rules))) {
     const text = ruleText(rule.resource)
     for (const write of WRITE_CAPABLE) {
       if (!write.appliesTo(text)) continue
@@ -135,7 +141,7 @@ function checkWriteFlag(agent: string, rules: AgentRule[], out: Violation[]): vo
 
 /** 非编排器不得持有 bash catch-all allow：一条 `*` 就把白名单降级为任意 shell。 */
 function checkCatchAll(agent: string, rules: AgentRule[], out: Violation[]): void {
-  for (const rule of allowRules(bashRules(rules))) {
+  for (const rule of allowRules(commandRules(rules))) {
     const isCatchAll = rule.resource === "*" || rule.resource === "**"
     if (isCatchAll && !isOmnipotentOnly(agent)) {
       out.push({ gate: "G-A", kind: "catch-all-allow", agent, rule: rule.resource, command: "anything" })
@@ -146,7 +152,7 @@ function checkCatchAll(agent: string, rules: AgentRule[], out: Violation[]): voi
 /** 规则放行了它必须放行的合法命令（合法参数不含 shell 元字符）。 */
 function checkMustAllow(agent: string, rules: AgentRule[], out: Violation[]): void {
   const verdict = verdictOf(rules)
-  for (const rule of allowRules(bashRules(rules))) {
+  for (const rule of allowRules(commandRules(rules))) {
     if (rule.resource === "*" || rule.resource === "**") continue
     const text = ruleText(rule.resource)
     const commands = rule.resource.endsWith("*")
@@ -161,7 +167,7 @@ function checkMustAllow(agent: string, rules: AgentRule[], out: Violation[]): vo
 /** #137 边界不变量：`X *` 不得放行 `X-evil` 这类无分隔符近似串。 */
 function checkNearMissDeny(agent: string, rules: AgentRule[], out: Violation[]): void {
   const verdict = verdictOf(rules)
-  for (const rule of allowRules(bashRules(rules))) {
+  for (const rule of allowRules(commandRules(rules))) {
     if (!rule.resource.endsWith("*") || rule.resource === "*" || rule.resource === "**") continue
     const text = ruleText(rule.resource)
     for (const mut of ["-evil", "e", "x"]) {

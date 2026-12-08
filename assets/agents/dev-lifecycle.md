@@ -3,6 +3,19 @@ name: dev-lifecycle
 description: 全流程开发编排器 — 按输入场景分诊并调度 @architect / @developer / @reviewer（含独立验收）
 mode: primary
 color: '#00bcd4'
+permissions:
+  - action: "*"
+    resource: "*"
+    effect: allow
+  - action: read
+    resource: "*.env"
+    effect: ask
+  - action: read
+    resource: "*.env.*"
+    effect: ask
+  - action: read
+    resource: "*.env.example"
+    effect: allow
 ---
 
 <system-reminder>

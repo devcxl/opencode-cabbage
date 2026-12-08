@@ -1,4 +1,14 @@
-/** 语义由 action 决定，不从 pattern 形状反推。 */
+/**
+ * OpenCode permission 规则匹配的校验模型。
+ *
+ * 语义对齐宿主 opencode v2.4.5 的 `Ex` / `Jp` 实现：
+ * - resource 是 glob：`*` 匹配任意字符（含 `/`）、`?` 匹配单字符
+ * - `X *` 同时匹配 `X` 本身（宿主把它编译成 `X( .*)?`）
+ * - 同一 (action, resource) 取最后一条命中规则；无命中即 `ask`
+ * - `*`（含 `* *`）是全动作 catch-all，规则集靠它重置基线
+ *
+ * 命令类动作名为 `shell`。`bash` 作为历史别名保留，避免旧配置静默失效。
+ */
 
 export type PermissionAction = "allow" | "deny" | "ask"
 
@@ -9,11 +19,24 @@ export interface PermissionRuleLike {
   effect: string
 }
 
-/** 对齐宿主机 edit/read 引擎的 glob 语义：`**` 跨路径段，`*` 单段 */
-function globPatternMatches(pattern: string, value: string): boolean {
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-  const regex = new RegExp(`^${escaped.replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\u0000/g, ".*")}$`)
-  return regex.test(value)
+/** 承载命令行字符串的动作名 */
+const COMMAND_ACTIONS = new Set(["shell", "bash"])
+
+export function isCommandAction(action: string): boolean {
+  return COMMAND_ACTIONS.has(action)
+}
+
+/** catch-all：`*` 或 `* *`，宿主用它重置整个规则集的基线 */
+const CATCH_ALL = /^\*+(?: \*)?$/
+
+function globMatches(pattern: string, value: string): boolean {
+  let re = pattern
+    .replaceAll("\\", "/")
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, ".*")
+    .replace(/\?/g, ".")
+  if (re.endsWith(" .*")) re = `${re.slice(0, -3)}( .*)?`
+  return new RegExp(`^${re}$`).test(value.replaceAll("\\", "/"))
 }
 
 /** 命令替换在双引号内仍会执行，只有单引号能屏蔽 */
@@ -24,19 +47,19 @@ const CONTROL_OPERATOR = /[;&|<>]|\n|\r/
 
 /**
  * bash 规则只匹配单条命令。
- * 前缀匹配无法区分参数与控制语法，`git status ; rm -rf /` 会命中 `git status *`；
- * 这里在匹配入口 fail-closed：除 catch-all `*` 外，含控制语法的命令不匹配任何规则。
+ * glob 匹配无法区分参数与控制语法，`git status ; rm -rf /` 会命中 `git status *`；
+ * 这里在匹配入口 fail-closed：除 catch-all 外，含控制语法的命令不匹配任何规则。
  */
 function isSingleCommand(command: string): boolean {
   if (SUBSTITUTION.test(command.replace(SINGLE_QUOTED, ""))) return false
   return !CONTROL_OPERATOR.test(command.replace(QUOTED_SPAN, ""))
 }
 
-/** 命令中任何位置出现都会写文件的参数：前缀匹配无法表达位置，改在这里扫 token */
+/** 命令中任何位置出现都会写文件的参数：glob 无法表达位置，改在这里扫 token */
 const WRITE_ARGUMENT = /--output(?==|\s|$)/
 
 /**
- * 一条 bash 命令是否超出子 agent 的只读边界。返回拒绝理由，空表示可以交给规则集判定。
+ * 一条命令是否超出子 agent 的只读边界。返回拒绝理由，空表示可以交给规则集判定。
  * 与规则集无关：无论单条规则怎么写，下面两类命令一律拒绝。
  */
 export function bashViolationReason(command: string): string | null {
@@ -50,20 +73,18 @@ export function bashViolationReason(command: string): string | null {
 }
 
 /**
- * `action` 缺省按 `bash` 处理（V1 记录式规则集只有命令语义）。
+ * pattern 是否命中 value。`action` 缺省按 `shell` 处理。
  */
-export function permissionPatternMatches(pattern: string, value: string, action = "bash"): boolean {
-  if (pattern === "*") return true
-  if (action !== "bash") return globPatternMatches(pattern, value)
-  if (!isSingleCommand(value)) return false
-  if (pattern.endsWith("*")) return value.startsWith(pattern.slice(0, -1))
-  return value === pattern
+export function permissionPatternMatches(pattern: string, value: string, action = "shell"): boolean {
+  if (CATCH_ALL.test(pattern)) return true
+  if (isCommandAction(action) && !isSingleCommand(value)) return false
+  return globMatches(pattern, value)
 }
 
 /**
  * 按规则集解析 command 的最终动作。
  * 按声明顺序遍历，命中即记录，后命中覆盖先前 → 最后匹配优先。
- * 无任何命中返回 "ask"（默认询问，auto 模式下等效拒绝）。
+ * 无任何命中返回 "ask"（宿主默认询问）。
  */
 export function matchPermission(rules: Record<string, string>, command: string): PermissionAction {
   return matchPermissionRules(
@@ -84,10 +105,11 @@ export function matchPermissionRules(
   value: string,
   action?: string,
 ): PermissionAction {
-  const semantics = action ?? "bash"
+  const semantics = action ?? "shell"
   let result: PermissionAction = "ask"
   for (const rule of rules) {
-    if (action !== undefined && rule.action !== action) continue
+    // 规则的 action 同样是 glob：`*` catch-all 对所有动作生效（宿主内置 agent 依赖这一点）
+    if (action !== undefined && !CATCH_ALL.test(rule.action) && rule.action !== action) continue
     if (!permissionPatternMatches(rule.resource, value, semantics)) continue
     result = rule.effect === "allow" ? "allow" : rule.effect === "deny" ? "deny" : "ask"
   }

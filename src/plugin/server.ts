@@ -10,7 +10,7 @@ import { createBuiltinGoalReader } from "./builtin-goal.js"
 import { getContextBlock, CONTEXT_MARKER } from "../kernel/context.js"
 import type { ContextBlock } from "../kernel/context.js"
 import { readProjectProfile } from "../kernel/profile.js"
-import { bashViolationReason } from "../kernel/permission.js"
+import { bashViolationReason, isCommandAction } from "../kernel/permission.js"
 import { warnOnce } from "../util/log.js"
 
 type Context = Plugin.Context
@@ -112,7 +112,7 @@ export async function setupCabbage(ctx: Context, packageRoot: string): Promise<(
   // `git diff --stat --output=FILE` 这类换了参数位置的写标志。这里在判定结果上补一道。
   if (typeof ctx.permission?.hook === "function") {
     await ctx.permission.hook("evaluate", (input) => {
-      if (input.action !== "bash" || input.agent === "dev-lifecycle") return
+      if (!isCommandAction(input.action) || input.agent === "dev-lifecycle") return
       for (const command of input.resources) {
         const reason = bashViolationReason(command)
         if (!reason) continue

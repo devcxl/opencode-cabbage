@@ -4,29 +4,61 @@ description: 负责系统活规格、技术方案、ADR、垂直切片 DAG 拆�
 mode: subagent
 color: '#00bcd4'
 permissions:
-  - action: bash
+  - action: "*"
+    resource: "*"
+    effect: allow
+  - action: read
+    resource: "*.env"
+    effect: ask
+  - action: read
+    resource: "*.env.*"
+    effect: ask
+  - action: read
+    resource: "*.env.example"
+    effect: allow
+  - action: "*"
     resource: "*"
     effect: deny
-  - action: bash
+  - action: read
+    resource: "*"
+    effect: allow
+  - action: glob
+    resource: "*"
+    effect: allow
+  - action: grep
+    resource: "*"
+    effect: allow
+  - action: webfetch
+    resource: "*"
+    effect: allow
+  - action: websearch
+    resource: "*"
+    effect: allow
+  - action: subagent
+    resource: "*"
+    effect: deny
+  - action: shell
+    resource: "*"
+    effect: deny
+  - action: shell
     resource: "git status"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git status *"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git diff"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git diff *"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git log"
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git log *"
     effect: allow
-  # git diff --output=FILE 直接写文件，绕过 edit deny（验证器 G-A write-flag）
-  - action: bash
+  - action: shell
     resource: "git diff --output*"
     effect: deny
   - action: edit

@@ -70,12 +70,12 @@ describe("loadAgents", () => {
       "perm-agent",
       "subagent",
       `permissions:
-  - action: bash
+  - action: shell
     resource: "*"
     effect: deny
-  - action: bash
+  - action: shell
     effect: allow
-  - action: bash
+  - action: shell
     resource: "git push*"
     effect: maybe
   - just-a-string
@@ -84,7 +84,7 @@ describe("loadAgents", () => {
     effect: allow`,
     )
     expect(loadAgents(tmpDir)[0]!.permissions).toEqual([
-      { action: "bash", resource: "*", effect: "deny" },
+      { action: "shell", resource: "*", effect: "deny" },
       { action: "edit", resource: ".worktree/**", effect: "allow" },
     ])
   })
@@ -133,12 +133,12 @@ describe("4 核心 Agent 资产（dev-lifecycle / architect / developer / review
     expect(matchPermissionRules(edit, "src/a.ts", "edit")).toBe("deny")
     expect(matchPermissionRules(edit, "/repo/src/a.ts", "edit")).toBe("deny")
 
-    const bash = rules.filter((r) => r.action === "bash")
-    expect(bash[0]).toEqual({ action: "bash", resource: "*", effect: "deny" })
-    expect(bash.at(-1)?.effect).toBe("deny")
-    expect(matchPermissionRules(bash, "git add src/a.ts", "bash")).toBe("allow")
-    expect(matchPermissionRules(bash, "git commit -m 'feat: x'", "bash")).toBe("allow")
-    expect(matchPermissionRules(bash, "git checkout -- src/a.ts", "bash")).toBe("allow")
+    const shell = rules.filter((r) => r.action === "shell")
+    expect(shell[0]).toEqual({ action: "shell", resource: "*", effect: "deny" })
+    expect(shell.at(-1)?.effect).toBe("deny")
+    expect(matchPermissionRules(shell, "git add src/a.ts", "shell")).toBe("allow")
+    expect(matchPermissionRules(shell, "git commit -m 'feat: x'", "shell")).toBe("allow")
+    expect(matchPermissionRules(shell, "git checkout -- src/a.ts", "shell")).toBe("allow")
     for (const forbidden of [
       "git checkout -b feat/x",
       "git push origin feat/x",
@@ -147,7 +147,7 @@ describe("4 核心 Agent 资产（dev-lifecycle / architect / developer / review
       "gh pr merge 1",
       "gh issue create --title x",
     ]) {
-      expect(matchPermissionRules(bash, forbidden, "bash"), forbidden).toBe("deny")
+      expect(matchPermissionRules(shell, forbidden, "shell"), forbidden).toBe("deny")
     }
 
     expect(dev.prompt).toContain("flow-code")
@@ -160,37 +160,37 @@ describe("4 核心 Agent 资产（dev-lifecycle / architect / developer / review
 describe("Profile 测试命令安全收敛（#137）", () => {
   const bashRulesOf = (testCommand: string, key: string, regressionCommand = ""): AgentRule[] => {
     const payload = buildAgentPayloads(AGENTS_DIR, testCommand, regressionCommand).find((p) => p.key === key)
-    return ((payload?.fields.permissions ?? []) as AgentRule[]).filter((r) => r.action === "bash")
+    return ((payload?.fields.permissions ?? []) as AgentRule[]).filter((r) => r.action === "shell")
   }
 
   it("含 {testPaths} 渲染为固定前缀 + 空格 + `*`，并可选精确放行 regressionCommand", () => {
     for (const key of ["developer", "reviewer"]) {
-      const bash = bashRulesOf("npm test -- {testPaths}", key, "npm test")
-      expect(bash, key).toContainEqual({ action: "bash", resource: "npm test -- *", effect: "allow" })
-      expect(bash, key).toContainEqual({ action: "bash", resource: "npm test", effect: "allow" })
-      expect(matchPermissionRules(bash, "npm test -- test/foo.test.ts", "bash"), key).toBe("allow")
-      expect(matchPermissionRules(bash, "npm test", "bash"), key).toBe("allow")
+      const shell = bashRulesOf("npm test -- {testPaths}", key, "npm test")
+      expect(shell, key).toContainEqual({ action: "shell", resource: "npm test -- *", effect: "allow" })
+      expect(shell, key).toContainEqual({ action: "shell", resource: "npm test", effect: "allow" })
+      expect(matchPermissionRules(shell, "npm test -- test/foo.test.ts", "shell"), key).toBe("allow")
+      expect(matchPermissionRules(shell, "npm test", "shell"), key).toBe("allow")
       for (const cmd of ["npm test-evil", "npm install", "npm run build", "npm publish", "npm exec -- rm -rf /", "npm ci"]) {
-        expect(matchPermissionRules(bash, cmd, "bash"), `${key}: ${cmd}`).toBe("deny")
+        expect(matchPermissionRules(shell, cmd, "shell"), `${key}: ${cmd}`).toBe("deny")
       }
     }
   })
 
   it("不含 {testPaths} 拆为精确匹配与空格边界前缀，阻断同前缀拼写绕过", () => {
-    const bash = bashRulesOf("pytest", "developer")
-    expect(matchPermissionRules(bash, "pytest", "bash")).toBe("allow")
-    expect(matchPermissionRules(bash, "pytest test/foo.py", "bash")).toBe("allow")
-    expect(matchPermissionRules(bash, "pytest-evil", "bash")).toBe("deny")
-    expect(matchPermissionRules(bash, "pytest publish", "bash")).toBe("deny")
+    const shell = bashRulesOf("pytest", "developer")
+    expect(matchPermissionRules(shell, "pytest", "shell")).toBe("allow")
+    expect(matchPermissionRules(shell, "pytest test/foo.py", "shell")).toBe("allow")
+    expect(matchPermissionRules(shell, "pytest-evil", "shell")).toBe("deny")
+    expect(matchPermissionRules(shell, "pytest publish", "shell")).toBe("deny")
   })
 
   it("拒绝裸通用 shell/解释器/包管理器与 shell 元字符（杜绝权限放大）", () => {
     for (const unsafe of ["", "{testPaths}", "npm", "npm {testPaths}", "bash", "/bin/sh", "sudo", "node", "npm test && rm -rf /", "pytest; id"]) {
-      const bash = bashRulesOf(unsafe, "developer")
-      expect(bash.some((r) => r.resource.includes("<profile-test-command>")), unsafe).toBe(false)
-      expect(matchPermissionRules(bash, "npm install", "bash"), unsafe).toBe("deny")
-      expect(matchPermissionRules(bash, "bash -c id", "bash"), unsafe).toBe("deny")
-      expect(matchPermissionRules(bash, "npm test && rm -rf /", "bash"), unsafe).toBe("deny")
+      const shell = bashRulesOf(unsafe, "developer")
+      expect(shell.some((r) => r.resource.includes("<profile-test-command>")), unsafe).toBe(false)
+      expect(matchPermissionRules(shell, "npm install", "shell"), unsafe).toBe("deny")
+      expect(matchPermissionRules(shell, "bash -c id", "shell"), unsafe).toBe("deny")
+      expect(matchPermissionRules(shell, "npm test && rm -rf /", "shell"), unsafe).toBe("deny")
     }
   })
 

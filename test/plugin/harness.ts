@@ -13,6 +13,7 @@ export interface Harness {
   ctx: Record<string, unknown>
   sessions: Map<string, SessionState>
   builtinGoals: Map<string, Record<string, unknown> | null>
+  goalRpcGet: ReturnType<typeof vi.fn>
   sessionApi: Record<string, ReturnType<typeof vi.fn>>
   sessionHooks: Map<string, (event: Record<string, unknown>) => Promise<void> | void>
   permissionHooks: Map<string, (input: Record<string, unknown>) => Promise<void> | void>
@@ -40,6 +41,7 @@ export async function makeHarness(tmpDir: string, packageRoot: string, options: 
   const sessions = new Map<string, SessionState>()
   sessions.set("sess-1", { metadata: {}, messages: [] })
   const builtinGoals = new Map<string, Record<string, unknown> | null>()
+  const goalRpcGet = vi.fn(async ({ sessionID }: { sessionID: string }) => builtinGoals.get(sessionID) ?? null)
 
   const sessionHooks = new Map<string, (event: Record<string, unknown>) => Promise<void> | void>()
   const permissionHooks = new Map<string, (input: Record<string, unknown>) => Promise<void> | void>()
@@ -90,7 +92,7 @@ export async function makeHarness(tmpDir: string, packageRoot: string, options: 
     location: { directory: tmpDir, project: { id: "p", directory: tmpDir, canonical: tmpDir } },
     session: sessionApi,
     rpc: vi.fn(() => ({
-      get: vi.fn(async ({ sessionID }: { sessionID: string }) => builtinGoals.get(sessionID) ?? null),
+      get: goalRpcGet,
       events: {
         subscribe: vi.fn(async function* () {
           // 保持空异步流，直至 signal abort
@@ -140,5 +142,5 @@ export async function makeHarness(tmpDir: string, packageRoot: string, options: 
   }
 
   const cleanup = await setupCabbage(ctx as never, packageRoot)
-  return { ctx, sessions, builtinGoals, sessionApi, sessionHooks, permissionHooks, skillAdds, commandAdds, toolAdds, agentEditor, cleanup }
+  return { ctx, sessions, builtinGoals, goalRpcGet, sessionApi, sessionHooks, permissionHooks, skillAdds, commandAdds, toolAdds, agentEditor, cleanup }
 }

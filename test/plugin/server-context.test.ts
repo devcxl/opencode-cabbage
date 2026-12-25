@@ -14,6 +14,12 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 let tmpDir: string
 let harness: Harness
 
+const makeSystemEvent = (sessionID = "sess-1", agent = "build") => ({
+  sessionID,
+  agent,
+  system: [] as Array<{ type: string; text: string }>,
+})
+
 beforeEach(async () => {
   tmpDir = await mkdtemp(path.join(os.tmpdir(), "cabbage-server-context-"))
   resetContextCache()
@@ -100,12 +106,6 @@ describe("buildFirstUserInjection — 注入决策", () => {
 })
 
 describe("context hook — OpenCode v2.3 内置 /goal 与编排器注入", () => {
-  const makeSystemEvent = (sessionID = "sess-1", agent = "build") => ({
-    sessionID,
-    agent,
-    system: [] as Array<{ type: string; text: string }>,
-  })
-
   it("内置 opencode.goal 为 active 时注入 bootstrap + Project Context 块", async () => {
     await writeFile(path.join(tmpDir, "CONTEXT.md"), "## Terms\n- user\n", "utf8")
     harness.builtinGoals.set("sess-1", { id: "g1", objective: "Ship flow", status: "active" })
@@ -148,5 +148,94 @@ describe("context hook — OpenCode v2.3 内置 /goal 与编排器注入", () =>
     event.system.push({ type: "text", text: `already injected <!-- ${CONTEXT_MARKER} -->` })
     await harness.sessionHooks.get("context")!(event)
     expect(event.system).toHaveLength(1)
+  })
+})
+
+describe("context hook — webhook 来源会话注入", () => {
+  const webhookSession = {
+    agent: "build",
+    metadata: { source: "opencode-github-webhook" },
+    messages: [],
+  }
+
+  it("webhook 来源会话（默认 build、无 goal）首次注入恰好一段 bootstrap + Project Context", async () => {
+    await writeFile(path.join(tmpDir, "CONTEXT.md"), "## Terms\n- webhook\n", "utf8")
+    harness.sessions.set("sess-webhook", webhookSession)
+    const event = makeSystemEvent("sess-webhook", "build")
+    await harness.sessionHooks.get("context")!(event)
+    expect(event.system).toHaveLength(1)
+    const text = event.system[0]!.text
+    expect(text).toContain("EXTREMELY_IMPORTANT")
+    expect(text).toContain(CONTEXT_MARKER)
+  })
+
+  it("webhook 来源会话无 CONTEXT.md 时仅注入 bootstrap", async () => {
+    harness.sessions.set("sess-webhook", webhookSession)
+    const event = makeSystemEvent("sess-webhook", "build")
+    await harness.sessionHooks.get("context")!(event)
+    expect(event.system).toHaveLength(1)
+    expect(event.system[0]!.text).toContain("EXTREMELY_IMPORTANT")
+    expect(event.system[0]!.text).not.toContain(CONTEXT_MARKER)
+  })
+
+  it("metadata.source 缺失、其他来源值、非字符串值及普通 build 会话均不注入", async () => {
+    await writeFile(path.join(tmpDir, "CONTEXT.md"), "## Terms\n- user\n", "utf8")
+    const cases: Array<{ sessionID: string; metadata: Record<string, unknown>; agent?: string }> = [
+      { sessionID: "sess-missing", metadata: {}, agent: "build" },
+      { sessionID: "sess-other", metadata: { source: "other-plugin" }, agent: "build" },
+      { sessionID: "sess-number", metadata: { source: 42 }, agent: "build" },
+      { sessionID: "sess-null", metadata: { source: null }, agent: "build" },
+      { sessionID: "sess-array", metadata: { source: ["opencode-github-webhook"] }, agent: "build" },
+      { sessionID: "sess-build", metadata: {}, agent: "build" },
+      { sessionID: "sess-plain", metadata: {} },
+    ]
+    for (const { sessionID, metadata, agent } of cases) {
+      harness.sessions.set(sessionID, { metadata, ...(agent ? { agent } : {}), messages: [] })
+      const event = makeSystemEvent(sessionID, "build")
+      await harness.sessionHooks.get("context")!(event)
+      expect(event.system, sessionID).toHaveLength(0)
+    }
+  })
+
+  it("继承 webhook 来源 metadata 的子会话仅注入 Project Context，不升级为 Primary", async () => {
+    await writeFile(path.join(tmpDir, "CONTEXT.md"), "## Terms\n- child\n", "utf8")
+    harness.sessions.set("sess-child", {
+      parentID: "sess-webhook",
+      agent: "developer",
+      metadata: { source: "opencode-github-webhook" },
+      messages: [],
+    })
+    const event = makeSystemEvent("sess-child", "developer")
+    await harness.sessionHooks.get("context")!(event)
+    expect(event.system).toHaveLength(1)
+    const text = event.system[0]!.text
+    expect(text).toContain(CONTEXT_MARKER)
+    expect(text).not.toContain("EXTREMELY_IMPORTANT")
+  })
+
+  it("子会话即使 event.agent 为 dev-lifecycle 也不注入 bootstrap", async () => {
+    await writeFile(path.join(tmpDir, "CONTEXT.md"), "## Terms\n- child\n", "utf8")
+    harness.sessions.set("sess-child-orch", {
+      parentID: "sess-webhook",
+      agent: "developer",
+      metadata: { source: "opencode-github-webhook" },
+      messages: [],
+    })
+    const event = makeSystemEvent("sess-child-orch", "dev-lifecycle")
+    await harness.sessionHooks.get("context")!(event)
+    expect(event.system).toHaveLength(1)
+    const text = event.system[0]!.text
+    expect(text).toContain(CONTEXT_MARKER)
+    expect(text).not.toContain("EXTREMELY_IMPORTANT")
+  })
+
+  it("webhook 来源命中后短路，不再查询内置 goal", async () => {
+    await writeFile(path.join(tmpDir, "CONTEXT.md"), "## Terms\n- webhook\n", "utf8")
+    harness.sessions.set("sess-webhook", webhookSession)
+    const event = makeSystemEvent("sess-webhook", "build")
+    await harness.sessionHooks.get("context")!(event)
+    expect(event.system).toHaveLength(1)
+    expect(harness.goalRpcGet).not.toHaveBeenCalledWith({ sessionID: "sess-webhook" })
+    expect(harness.goalRpcGet).not.toHaveBeenCalled()
   })
 })

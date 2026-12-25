@@ -18,6 +18,15 @@ type Context = Plugin.Context
 /** bootstrap 注入标记（重复注入检测用） */
 const BOOTSTRAP_MARKER = "EXTREMELY_IMPORTANT"
 
+/** webhook 插件写入的会话来源 metadata 约定（ADR 0015） */
+const WEBHOOK_SESSION_SOURCE = "opencode-github-webhook"
+
+function isWebhookNotificationSession(
+  session: { metadata?: Record<string, unknown> } | null | undefined,
+): boolean {
+  return session?.metadata?.source === WEBHOOK_SESSION_SOURCE
+}
+
 export interface FirstUserInjectionInput {
   /** 内置 /goal 激活、@dev-lifecycle 或 webhook 通知会话 */
   isFlowSession: boolean
@@ -150,15 +159,18 @@ export async function setupCabbage(ctx: Context, packageRoot: string): Promise<(
     Object.assign(event.env, createAgentShellEnv())
   })
 
-  // ── 系统上下文注入：内置 /goal 激活或 @dev-lifecycle 注入 bootstrap + Project Context；子 agent 注入 Project Context ──
+  // ── 系统上下文注入：内置 /goal 激活、@dev-lifecycle 或 webhook 通知会话注入 bootstrap + Project Context；子 agent 注入 Project Context ──
   await ctx.session.hook("context", async (event) => {
-    let isGoalOrOrchestrator = event.agent === "dev-lifecycle"
+    let isFlowSession = event.agent === "dev-lifecycle"
     let isSubAgent = false
     try {
       const session = await ctx.session.get({ sessionID: event.sessionID })
       isSubAgent = !!session?.parentID
-      if (!isGoalOrOrchestrator && !isSubAgent) {
-        isGoalOrOrchestrator = session?.agent === "dev-lifecycle" || await goalReader.isGoalActive(event.sessionID)
+      if (!isFlowSession && !isSubAgent) {
+        isFlowSession =
+          session?.agent === "dev-lifecycle" ||
+          isWebhookNotificationSession(session) ||
+          (await goalReader.isGoalActive(event.sessionID))
       }
     } catch (err) {
       warnOnce(
@@ -169,7 +181,7 @@ export async function setupCabbage(ctx: Context, packageRoot: string): Promise<(
     }
     const contextBlock = await getContextBlock(projectDir)
     const injection = buildFirstUserInjection({
-      isFlowSession: isGoalOrOrchestrator,
+      isFlowSession,
       isSubAgent,
       contextBlock,
       bootstrap,

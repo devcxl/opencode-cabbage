@@ -54,6 +54,14 @@ _Avoid_: 修改原 Flow 的完成历史
 在首个 Flow 开始前建立项目流程运行前提的一次性准备过程。
 _Avoid_: Flow Stage
 
+**Composition Compatibility（组合兼容）**:
+opencode-cabbage 与伴随 OpenCode 插件（如 opencode-github-webhook）在同一 OpenCode 实例同时安装时无冲突共存，并让外部事件提示进入 Flow 上下文的能力。
+_Avoid_: 将多个插件合并为单包、插件内置集成
+
+**Event Linkage（事件联动）**:
+伴随插件把 GitHub 事件以 prompt 送达会话后，cabbage 使该会话获得 Flow 上下文、由编排器结合 Flow Record 决定下一步的配合方式；不硬编码事件到 Stage 的映射。
+_Avoid_: 硬编码事件→Stage 自动流转、自动化状态机
+
 ## Relationships
 
 - 一个 **Flow** 包含多个有序 **Stage**
@@ -69,6 +77,7 @@ _Avoid_: Flow Stage
 - 一个 **Corrective Flow** 链接导致回归的原 **Flow**，但不改变原 Flow 的完成状态
 - 一个 **Release** 可以包含一个或多个已完成 **Flow**
 - **Setup** 必须在项目的首个 **Flow** 之前完成
+- **Composition Compatibility** 要求共存无冲突，且 **Event Linkage** 把外部事件提示送进 **Flow** 上下文
 
 ## Example dialogue
 

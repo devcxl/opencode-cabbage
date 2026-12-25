@@ -9,13 +9,28 @@ export interface SessionState {
   messages: Array<Record<string, unknown>>
 }
 
+export type SessionHookListener = (event: Record<string, unknown>) => Promise<void> | void
+
+export interface CompanionPreset {
+  /** 模拟伴随插件的独立插件 id（不得为 opencode-cabbage） */
+  pluginID: string
+  skills?: Array<Record<string, unknown>>
+  commands?: Array<Record<string, unknown>>
+  agents?: Array<Record<string, unknown>>
+  contextListeners?: SessionHookListener[]
+}
+
 export interface Harness {
   ctx: Record<string, unknown>
   sessions: Map<string, SessionState>
   builtinGoals: Map<string, Record<string, unknown> | null>
+  goalRpcGet: ReturnType<typeof vi.fn>
   sessionApi: Record<string, ReturnType<typeof vi.fn>>
-  sessionHooks: Map<string, (event: Record<string, unknown>) => Promise<void> | void>
-  permissionHooks: Map<string, (input: Record<string, unknown>) => Promise<void> | void>
+  sessionHookListeners: Map<string, SessionHookListener[]>
+  sessionHooks: Map<string, SessionHookListener>
+  permissionHooks: Map<string, SessionHookListener>
+  shellHooks: Map<string, SessionHookListener>
+  companionPluginID: string | null
   skillAdds: Array<Record<string, unknown>>
   commandAdds: Array<Record<string, unknown>>
   toolAdds: Array<Record<string, unknown>>
@@ -32,6 +47,8 @@ export interface Harness {
 export interface HarnessOptions {
   /** false 模拟「宿主忽略缺失 id 的 update」（不采用 upsert 语义），用于注册校验护栏测试 */
   agentUpsert?: boolean
+  /** 在 setupCabbage 之前预置模拟伴随插件（如 webhook 插件）的注册条目与 context 监听器 */
+  companion?: CompanionPreset
 }
 
 /** 全量 ctx mock：驱动真实 setupCabbage，收集各域的注册产物 */
@@ -40,13 +57,44 @@ export async function makeHarness(tmpDir: string, packageRoot: string, options: 
   const sessions = new Map<string, SessionState>()
   sessions.set("sess-1", { metadata: {}, messages: [] })
   const builtinGoals = new Map<string, Record<string, unknown> | null>()
+  const goalRpcGet = vi.fn(async ({ sessionID }: { sessionID: string }) => builtinGoals.get(sessionID) ?? null)
 
-  const sessionHooks = new Map<string, (event: Record<string, unknown>) => Promise<void> | void>()
-  const permissionHooks = new Map<string, (input: Record<string, unknown>) => Promise<void> | void>()
+  const sessionHookListeners = new Map<string, SessionHookListener[]>()
+  const sessionHooks = new Map<string, SessionHookListener>()
+  const permissionHooks = new Map<string, SessionHookListener>()
+  const shellHooks = new Map<string, SessionHookListener>()
   const skillAdds: Array<Record<string, unknown>> = []
   const commandAdds: Array<Record<string, unknown>> = []
   const toolAdds: Array<Record<string, unknown>> = []
   const agentRegistrations = new Map<string, Record<string, unknown>>()
+
+  /** 同一 session hook 支持多个监听者：按注册顺序依次 await 执行并共享同一 event */
+  const registerSessionHook = (name: string, callback: SessionHookListener) => {
+    const listeners = sessionHookListeners.get(name) ?? []
+    listeners.push(callback)
+    sessionHookListeners.set(name, listeners)
+    sessionHooks.set(name, async (event) => {
+      for (const listener of sessionHookListeners.get(name) ?? []) {
+        await listener(event)
+      }
+    })
+  }
+
+  let companionPluginID: string | null = null
+  const companion = options.companion
+  if (companion) {
+    if (companion.pluginID === "opencode-cabbage") {
+      throw new Error("companion preset requires an independent plugin id")
+    }
+    companionPluginID = companion.pluginID
+    for (const skill of companion.skills ?? []) skillAdds.push(skill)
+    for (const command of companion.commands ?? []) commandAdds.push(command)
+    for (const agent of companion.agents ?? []) {
+      const id = String(agent.id ?? "")
+      if (id) agentRegistrations.set(id, agent)
+    }
+    for (const listener of companion.contextListeners ?? []) registerSessionHook("context", listener)
+  }
 
   const sessionApi = {
     get: vi.fn(async ({ sessionID }: { sessionID: string }) => {
@@ -65,8 +113,8 @@ export async function makeHarness(tmpDir: string, packageRoot: string, options: 
     switchAgent: vi.fn(async () => undefined),
     switchModel: vi.fn(async () => undefined),
     prompt: vi.fn(async () => undefined),
-    hook: vi.fn(async (name: string, callback: (event: Record<string, unknown>) => Promise<void> | void) => {
-      sessionHooks.set(name, callback)
+    hook: vi.fn(async (name: string, callback: SessionHookListener) => {
+      registerSessionHook(name, callback)
       return { dispose: async () => undefined }
     }),
   }
@@ -90,7 +138,7 @@ export async function makeHarness(tmpDir: string, packageRoot: string, options: 
     location: { directory: tmpDir, project: { id: "p", directory: tmpDir, canonical: tmpDir } },
     session: sessionApi,
     rpc: vi.fn(() => ({
-      get: vi.fn(async ({ sessionID }: { sessionID: string }) => builtinGoals.get(sessionID) ?? null),
+      get: goalRpcGet,
       events: {
         subscribe: vi.fn(async function* () {
           // 保持空异步流，直至 signal abort
@@ -123,7 +171,10 @@ export async function makeHarness(tmpDir: string, packageRoot: string, options: 
       }),
     },
     shell: {
-      hook: vi.fn(async () => ({ dispose: async () => undefined })),
+      hook: vi.fn(async (name: string, callback: SessionHookListener) => {
+        shellHooks.set(name, callback)
+        return { dispose: async () => undefined }
+      }),
     },
     permission: {
       list: vi.fn(async () => []),
@@ -140,5 +191,21 @@ export async function makeHarness(tmpDir: string, packageRoot: string, options: 
   }
 
   const cleanup = await setupCabbage(ctx as never, packageRoot)
-  return { ctx, sessions, builtinGoals, sessionApi, sessionHooks, permissionHooks, skillAdds, commandAdds, toolAdds, agentEditor, cleanup }
+  return {
+    ctx,
+    sessions,
+    builtinGoals,
+    goalRpcGet,
+    sessionApi,
+    sessionHookListeners,
+    sessionHooks,
+    permissionHooks,
+    shellHooks,
+    companionPluginID,
+    skillAdds,
+    commandAdds,
+    toolAdds,
+    agentEditor,
+    cleanup,
+  }
 }

@@ -40,6 +40,20 @@ describe("loadPrompt / loadBootstrap（实例级多项目隔离，#137）", () =
   })
 })
 
+describe("内置 bootstrap 事件联动指引", () => {
+  it("loadBootstrap 返回外部事件提示处理指引，且不包含事件类型到 Stage 的映射", async () => {
+    const boot = await loadBootstrap(PROJECT_ROOT, tmpDir)
+
+    expect(boot).toContain("GitHub webhook")
+    expect(boot).toContain("Flow Record")
+    expect(boot).toContain("不可信")
+    expect(boot).toContain("不按事件类型硬编码阶段")
+    expect(boot).not.toMatch(
+      /(workflow_run|pull_request|pull_request_review|issue_comment)[^\n]*→[^\n]*(setup|requirements|design|tasks|code|review|release)/i,
+    )
+  })
+})
+
 describe("内置 skill 核心语义", () => {
   it("flow-design 引用根 CONTEXT.md，flow-requirements 内嵌 Decision Map 与一次一问", async () => {
     const entries = await loadSkillEntries(path.join(PROJECT_ROOT, "assets", "skills"))

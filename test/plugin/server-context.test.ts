@@ -66,25 +66,36 @@ describe("buildFirstUserInjection — 注入决策", () => {
     block: `## Project Context (auto-injected)\n<!-- ${CONTEXT_MARKER} -->\n...`,
   }
 
-  it("Primary（内置 goal 激活或 @dev-lifecycle）注入 bootstrap + context", () => {
-    const text = buildFirstUserInjection({ hasGoal: true, isSubAgent: false, contextBlock, bootstrap })
+  it("Flow 会话 Primary 注入 bootstrap + context", () => {
+    const text = buildFirstUserInjection({ isFlowSession: true, isSubAgent: false, contextBlock, bootstrap })
     expect(text).toContain(bootstrap)
     expect(text).toContain(CONTEXT_MARKER)
   })
 
-  it("Primary 无 CONTEXT.md 时仅注入 bootstrap", () => {
-    expect(buildFirstUserInjection({ hasGoal: true, isSubAgent: false, contextBlock: null, bootstrap })).toBe(bootstrap)
+  it("Flow 会话 Primary 无 CONTEXT.md 时仅注入 bootstrap", () => {
+    expect(
+      buildFirstUserInjection({ isFlowSession: true, isSubAgent: false, contextBlock: null, bootstrap }),
+    ).toBe(bootstrap)
   })
 
-  it("子 agent 仅注入 context 不注入 bootstrap", () => {
-    const text = buildFirstUserInjection({ hasGoal: false, isSubAgent: true, contextBlock, bootstrap })
-    expect(text).toContain(CONTEXT_MARKER)
-    expect(text).not.toContain("EXTREMELY_IMPORTANT")
+  it("子 agent 仅注入 context 不注入 bootstrap（即使 isFlowSession=true）", () => {
+    for (const isFlowSession of [false, true]) {
+      const text = buildFirstUserInjection({ isFlowSession, isSubAgent: true, contextBlock, bootstrap })
+      expect(text).toContain(CONTEXT_MARKER)
+      expect(text).not.toContain("EXTREMELY_IMPORTANT")
+    }
   })
 
-  it("goal 未激活且非子 agent / 子 agent 无 CONTEXT.md → 不注入", () => {
-    expect(buildFirstUserInjection({ hasGoal: false, isSubAgent: false, contextBlock, bootstrap })).toBeNull()
-    expect(buildFirstUserInjection({ hasGoal: false, isSubAgent: true, contextBlock: null, bootstrap })).toBeNull()
+  it("非 Flow 会话且非子 agent / 子 agent 无 CONTEXT.md → 不注入", () => {
+    expect(
+      buildFirstUserInjection({ isFlowSession: false, isSubAgent: false, contextBlock, bootstrap }),
+    ).toBeNull()
+    expect(
+      buildFirstUserInjection({ isFlowSession: false, isSubAgent: true, contextBlock: null, bootstrap }),
+    ).toBeNull()
+    expect(
+      buildFirstUserInjection({ isFlowSession: true, isSubAgent: true, contextBlock: null, bootstrap }),
+    ).toBeNull()
   })
 })
 

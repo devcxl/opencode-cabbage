@@ -24,6 +24,12 @@ opencode plugin add @devcxl/opencode-cabbage
 - **Command**：OpenCode V2 中为 transform 注册，建议自定义命令使用不同名称避免被覆盖。
 - **Prompt 覆盖**：在目标项目创建 `.opencode/opencode-cabbage/prompts/bootstrap.md` 可覆盖内置启动引导（实例级加载，多项目互不污染）。
 
+### 组合使用
+
+可与伴随插件 `opencode-github-webhook` 在同一 OpenCode 实例中组合使用：两插件无冲突共存，GitHub webhook 事件提示会自动进入 Flow 上下文，由编排器结合 Flow Record 当前状态决定下一步。双插件 `opencode.json` 示例、推荐 session 配置、事件订阅与已知限制见 [GitHub Webhook 组合](/guides/github-webhook)。
+
+组合使用不改变上述独立安装方式，也不需要合并插件或修改 webhook 仓库。
+
 ## 自动注入内容
 
 ### 7 个 Slash Command（`/flow-*` 避让内置 `/goal`、`/review`、`/init`）
